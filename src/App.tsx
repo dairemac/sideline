@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays, ChartColumn, Check, ChevronDown, CircleCheck, Database, Download, HardDrive,
-  Info, Plus, Settings, ShieldCheck, Trash2, Upload, Users,
+  House, Info, Plus, Settings, ShieldCheck, Trash2, Upload, Users,
 } from 'lucide-react'
 import { download, downloadStoredData, enableOffline, portable } from './browser.ts'
 import { demoWorkspace } from './demo.ts'
 import { GameForm, SquadForm } from './forms.tsx'
 import { Games, Stats } from './History.tsx'
+import { Home } from './Home.tsx'
 import logo from './icon.svg?inline'
 import { elapsed } from './match.ts'
 import { Matchday } from './Matchday.tsx'
@@ -14,18 +15,17 @@ import { localDate } from './model.ts'
 import type { Edit, Game, Squad, Workspace } from './model.ts'
 import { parseBackup } from './repository.ts'
 import type { WorkspaceRepository } from './repository.ts'
-import { SquadPage } from './SquadPage.tsx'
+import { PlayerForm, SquadPage } from './SquadPage.tsx'
 import { Confirm, Crest, Empty, errorMessage, Menu, Modal, PitchIcon } from './ui.tsx'
 
-type Page = 'Matchday' | 'Games' | 'Squad' | 'Stats'
-type Dialog = 'new-squad' | 'edit-squad' | 'game' | 'settings'
+type Dialog = 'new-squad' | 'edit-squad' | 'game' | 'player' | 'settings' | { gameId: string }
 
 function backup(data: Workspace) {
   download(`sideline-${localDate(new Date()).slice(0, 10)}.json`, JSON.stringify(data), 'application/json')
 }
 
-function SettingsDialog({ data, squad, replace, ready, close }: {
-  data: Workspace; squad?: Squad; replace: (data: Workspace) => void; ready: boolean; close: () => void
+function SettingsDialog({ data, squad, replace, ready, close, squadSettings }: {
+  data: Workspace; squad?: Squad; replace: (data: Workspace) => void; ready: boolean; close: () => void; squadSettings: () => void
 }) {
   const [removing, remove] = useState(false)
   const [restore, confirm] = useState<Workspace | null>(null)
@@ -44,6 +44,10 @@ function SettingsDialog({ data, squad, replace, ready, close }: {
   </Confirm>
   return <Modal title="Settings & backups" close={close}>
     <div className="stack">
+      {squad && <div>
+        <button className="btn" onClick={squadSettings}><Settings />Squad settings</button>
+        <small>Player names, jersey numbers, colours and game rules for {squad.name}</small>
+      </div>}
       <h3 className="row"><ShieldCheck />Private to this browser</h3>
       <p>Data stays in this browser profile. Anyone with access to it can see the records. Use a locked device and avoid sensitive information.</p>
       <div className="notice">
@@ -109,18 +113,33 @@ function useWorkspace(repository: WorkspaceRepository) {
   return { data, edit, replace, error, saving }
 }
 
-const nav = { Matchday: PitchIcon, Games: CalendarDays, Squad: Users, Stats: ChartColumn }
-const pages: Page[] = ['Matchday', 'Games', 'Squad', 'Stats']
+const nav = { Home: House, Matchday: PitchIcon, Games: CalendarDays, Squad: Users, Stats: ChartColumn }
+const pages = ['Home', 'Matchday', 'Games', 'Squad', 'Stats'] as const
+const views = [...pages, 'Results', 'Player stats', 'Custom stats'] as const
+type Page = typeof views[number]
+const fragment = (page: Page) => page.toLowerCase().replace(' ', '-')
+const currentPage = () => views.find(view => fragment(view) === location.hash.slice(1)) ?? 'Home'
 
 export function App({ repository }: { repository: WorkspaceRepository }) {
   const { data, edit, replace, error, saving } = useWorkspace(repository)
-  const [page, setPage] = useState<Page>('Matchday')
+  const [page, setPage] = useState<Page>(currentPage)
+  const [playerId, selectPlayer] = useState('')
   const [now, tick] = useState(Date.now)
   const [dialog, show] = useState<Dialog | null>(null)
   const [revision, resetView] = useState(0)
   const [ready, setReady] = useState(false)
   const [offlineError, setOfflineError] = useState('')
   const running = data?.squads.some(s => s.games.some(g => g.status === 'live' && g.clock.since !== null))
+  useEffect(() => {
+    function onChange() {
+      setPage(currentPage())
+      show(null)
+      tick(Date.now())
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
   useEffect(() => {
     enableOffline().then(setReady).catch(error => setOfflineError(errorMessage(error)))
   }, [])
@@ -144,15 +163,22 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
 
   const squad = data.squads.find(s => s.id === data.squadId)
   const game = squad?.games.find(g => g.id === squad.gameId)
+  const editing = dialog && typeof dialog === 'object' ? squad?.games.find(g => g.id === dialog.gameId) : undefined
+  const stats = page === 'Stats' || page === 'Player stats' || page === 'Custom stats'
+  const section = stats ? 'Stats' : page === 'Results' ? 'Games' : page
   const editSquad: Edit<Squad> = fn => edit(w => fn(w.squads.find(s => s.id === squad!.id)!))
   const editGame: Edit<Game> = fn => editSquad(s => fn(s.games.find(g => g.id === game!.id)!))
   const close = () => show(null)
   const create = () => show('game')
+  const editDetails = (target: Game) => show({ gameId: target.id })
   function navigate(next: Page) {
-    tick(Date.now())
-    setPage(next)
     close()
-    window.scrollTo(0, 0)
+    if (page === next) window.scrollTo(0, 0)
+    else location.hash = fragment(next)
+  }
+  function showPlayer(id: string) {
+    selectPlayer(id)
+    navigate('Player stats')
   }
   function open(g: Game) {
     editSquad(s => { s.gameId = g.id })
@@ -163,13 +189,13 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
   return <>
     <header className="topbar">
       <div className="container top-inner">
-        <button className="brand" onClick={() => navigate('Matchday')} aria-label="Sideline home">
+        <button className="brand" onClick={() => navigate('Home')} aria-label="Sideline home">
           <img src={logo} alt="" width="40" height="40" />Sideline
         </button>
         <nav aria-label="Main">
           {pages.map(name => {
             const Icon = nav[name]
-            return <button key={name} aria-current={page === name ? 'page' : undefined}
+            return <button key={name} aria-current={section === name ? 'page' : undefined}
               onClick={() => navigate(name)}><Icon />{name}</button>
           })}
         </nav>
@@ -184,7 +210,7 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
             <strong>Squads on this device</strong>
             {data.squads.map(s => <button key={s.id} onClick={() => {
               edit(w => { w.squadId = s.id })
-              navigate(s.gameId ? 'Matchday' : 'Squad')
+              navigate('Home')
             }}>
               <Crest kit={s.kit} /><span>{s.name}<small>{s.sport}{s.demo ? ' · Demo' : ''}</small></span>
               {s.id === squad?.id && <Check />}
@@ -200,16 +226,18 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
         <button className="btn small" onClick={() => backup(data)}>Download backup</button>
       </div>}
       {offlineError && <p className="notice warning">Offline setup failed: {offlineError}</p>}
-      {!!unselected.length && <div className="other-games">
+      {page !== 'Home' && !!unselected.length && <div className="other-games">
         {unselected.map(g => <button key={g.id} className="pill live" onClick={() => open(g)}>
           Live · {squad!.teams.find(t => t.id === g.teamId)?.name} vs {g.opponent}
           {g.plan.some(p => p.at <= elapsed(g, now)) && ' · Sub due'}
         </button>)}
       </div>}
       {squad ? <div key={`${squad.id}:${revision}`}>
+        {page === 'Home' && <Home squad={squad} now={now} open={open} create={create} navigate={navigate}
+          newSquad={() => show('new-squad')} />}
         {page === 'Matchday' && (game ?
           <Matchday key={game.id} squad={squad} game={game} edit={editGame} now={now} at={elapsed(game, now)}
-            open={open} create={create} addPlayers={() => navigate('Squad')} remove={() => {
+            open={open} create={create} editDetails={() => editDetails(game)} addPlayer={() => show('player')} remove={() => {
               editSquad(s => {
                 s.games = s.games.filter(g => g.id !== game.id)
                 s.gameId = s.games.find(g => g.status !== 'finished')?.id ?? s.games[0]?.id ?? null
@@ -220,9 +248,11 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
             <p>Set the format, pick a team and plan substitutions.</p>
             <button className="btn primary" onClick={create}><Plus />New game</button>
           </Empty></div>)}
-        {page === 'Squad' && <SquadPage squad={squad} edit={editSquad} settings={() => show('edit-squad')} />}
-        {page === 'Games' && <Games squad={squad} open={open} now={now} create={create} />}
-        {page === 'Stats' && <Stats squad={squad} open={open} now={now} />}
+        {page === 'Squad' && <SquadPage squad={squad} edit={editSquad} showPlayer={showPlayer} settings={() => show('edit-squad')} />}
+        {section === 'Games' && <Games squad={squad} open={open} now={now} create={create} editDetails={editDetails}
+          resultsTab={page === 'Results'} navigate={navigate} />}
+        {stats && <Stats squad={squad} edit={editSquad} open={open} now={now} showPlayer={showPlayer}
+          playerId={playerId} view={page} navigate={navigate} />}
       </div> : <div className="card"><Empty title="Set up Sideline" icon={<Users />}>
         <button className="btn primary" onClick={() => show('new-squad')}><Plus />New squad</button>
       </Empty></div>}
@@ -235,7 +265,9 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
         </button>
       </footer>
     </main>
-    {dialog === 'settings' && <SettingsDialog data={data} ready={ready} squad={squad} close={close}
+    {dialog === 'player' && squad && game && game.status !== 'finished' &&
+      <PlayerForm squad={squad} edit={editSquad} game={game} close={close} />}
+    {dialog === 'settings' && <SettingsDialog data={data} ready={ready} squad={squad} close={close} squadSettings={() => show('edit-squad')}
       replace={next => { replace(next); resetView(n => n + 1); navigate('Matchday') }} />}
     {(dialog === 'new-squad' || dialog === 'edit-squad') && <SquadForm current={dialog === 'edit-squad' ? squad : undefined}
       close={close} save={saved => {
@@ -244,11 +276,17 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
           else w.squads = w.squads.map(s => s.id === saved.id ? saved : s)
           w.squadId = saved.id
         })
-        navigate('Squad')
+        if (dialog === 'new-squad') navigate('Squad')
+        else close()
       }} />}
-    {dialog === 'game' && squad && <GameForm squad={squad} close={close} save={games => {
-      editSquad(s => { s.games.push(...games); s.gameId = games[0].id })
-      navigate('Matchday')
+    {(dialog === 'game' || editing) && squad && <GameForm squad={squad} game={editing} close={close} save={games => {
+      if (editing) {
+        editSquad(s => { s.games = s.games.map(g => g.id === editing.id ? games[0] : g) })
+        close()
+      } else {
+        editSquad(s => { s.games.push(...games); s.gameId = games[0].id })
+        navigate('Matchday')
+      }
     }} />}
   </>
 }

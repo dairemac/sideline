@@ -4,15 +4,53 @@ An offline-first matchday app for managers and coaches of Gaelic football, hurli
 
 ## Start coaching
 
-Open the [downloadable browser file](https://github.com/dairemac/sideline/raw/refs/heads/gh-pages/Sideline.html) in a recent desktop browser, or use the hosted app when Pages is enabled. For phone use, open the HTTPS site once online and wait for **Offline ready**. Use **Add to Home Screen** in Safari or **Install app** in Chrome. Try a reload in flight mode before travelling.
+Open [Sideline](https://dairemac.github.io/sideline/) or the [downloadable browser file](https://github.com/dairemac/sideline/raw/refs/heads/gh-pages/Sideline.html) in a recent desktop browser. For phone use, open the HTTPS site once online and wait for **Offline ready**. Use **Add to Home Screen** in Safari or **Install app** in Chrome. Try a reload in flight mode before travelling.
 
-1. Open the squad menu at the top right and choose **New squad**. Set a sport, jersey colour and default game rules. Add players individually or use **Paste names** (one per line). Add coaches under **Squad → Coaches**.
-2. Keep the single team or create more under **Teams**. Assign a lead coach and move players manually, or preview **Balance teams**. It prioritises even numbers and goalkeepers, then uses average match ratings (unrated players count as 2). Existing games retain their match squads.
+**Home** shows the selected squad, live games, next fixture and recent results. Open a line-up or resume a tracker from there. The Sideline logo returns to Home. Reloading **Matchday** reopens the selected game.
+
+1. Open the squad menu at the top right and choose **New squad**. Set a sport, jerseys and default game rules. Choose plain jerseys or 1–12 horizontal or vertical hoops in a second colour. Preview changes any time in **Squad settings**. The goalkeeper wears a contrasting plain jersey.
+2. **Squad** is your full player list. Add players individually or **Paste names** (one per line). Add coaches under **Squad → Coaches**. Only use **Teams** if you field more than one side. Move players manually or preview **Balance teams**, which prioritises even numbers and goalkeepers, then average ratings (unrated players count as 2). Existing games keep their selections.
 3. Use **Games → New game** for one team or all teams. Each fixture has its own opponent, squad, clock and log. Choose 3–15 a side, 1–6 periods, minutes, goal value, optional two-pointers or no scorekeeping.
 4. In **Line-up → Manage**, mark availability. Drag a player to a jersey or an empty position, or tap two players to swap. On a phone use the grip to drag from the bench. **Auto-pick** considers preferred positions and fewer starts in the same sport. **Share** previews a printable starting team, bench and pre-match changes without notes or ratings.
 5. In **Sub plan**, suggest equal time, choose fixed intervals or schedule individual changes. Projected minutes include the goalkeeper. Edit the plan at any time. If plans change, generate a new one based on time already played. A reminder is not a substitution: confirm, change or skip it in the app.
 6. **Start game** to log scores, wides, saves, tackles, notes and substitutions. The clock survives a reload and stops at each period boundary. Start the next period manually. Tap the time to correct it, or **Undo last** before finishing. **Switch game** moves between simultaneous games without pausing them. Reminders are in-app, not lock-screen alerts.
 7. **Finish & rate** locks the match log. Rate performances privately from 1 to 3 (3 is best); tap again to clear. **Games → Results** and **Stats** show completed games. For a game not tracked live, choose **Game options → Enter result**. Starters count as appearances, but no playing time or individual scores are invented.
+
+### Names, numbers and team sheets
+
+In **Settings & backups → Squad settings**, choose **First only**, **Surname only**, **First + surname** (default), **First + surname initial** or **First initial + surname**. This changes the names shown in the app and on shared sheets, not the names kept for editing and backups. The first word is the first name; remaining words stay together as the surname. Single names are unchanged.
+
+**Fixed jersey numbers** is off by default. Starters are numbered by position, then substitutes in bench order. Enable it to assign individual numbers from 1 to 99, editable in **Squad → Players**. Numbers stay with the player once a game starts or its result is entered, even if the line-up or settings change.
+
+Open **Matchday → Share** to preview the sheet. Choose **Download PDF** or, on devices that support sharing files, **Share PDF**. Print, save text and share or copy text are also available. PDFs are made on the device, even offline. Check the displayed names and planned changes before sharing. Sheets exclude unavailable players, private notes, ratings and stats.
+
+### Reusing a starting line-up
+
+Before throw-in, open **Matchday → Line-up → Copy line-up**. The last completed game with starters is selected first. Choose any other game with a line-up for the same team, including a live game or another fixture. Check the preview and tap **Use line-up**.
+
+This copies the starters, not the players on the pitch at full time. For the same team size it also copies the formation. For a different size it keeps the new formation, retaining the goalkeeper and matching outfield positions where possible. Only available players are picked. Guests stay with their original game. Your availability and sub plan are unchanged; the preview warns about conflicting substitutions.
+
+### Adding players on matchday
+
+Choose **Add player** in **Line-up** or **Match tracker**. Pick someone already on the list or enter a new player. **Add to bench** leaves the clock, players on the pitch and substitutions alone.
+
+- **This game only** (default) keeps a guest in this game's record, including any playing time, scores and ratings. They appear on its team sheet but don't join the permanent player list or future games.
+- **Add to squad** saves a regular player. If you field one side, they also join upcoming fixtures. With multiple sides, they are **Squad only** and can be picked for any side using **Manage**.
+- **Add to [team name]** appears only if the squad has multiple teams. The player joins the squad, that team and its upcoming fixtures, not other live games.
+
+### Displaying teams and editing games
+
+Choose **Full screen** in **Matchday → Line-up** or **Squad → Teams**. On the pitch, use **Bench** to bring up substitutes, tap or drag to swap, and turn the phone sideways for a horizontal pitch. Tap **Exit full screen** or press Escape to return. Where the browser cannot hide its controls, the team fills the available window instead.
+
+Use **Edit** beside a fixture or result in **Games**, or **Game options → Edit game** in Matchday. You can change the team, opponent, sport, date, throw-in time, venue and competition. Reassigning the team keeps the existing players. Format and scoring rules are editable only before throw-in. Correcting a final score updates the result without changing tracked events, playing time, individual scores or ratings. To undo a correction, choose **Use logged score** and save.
+
+### Player and custom stats
+
+Open **Player stats** from Home, select a player in the Stats table or use the chart button in **Squad → Players**. Choose the player, team and sport to review appearances, starts, time, scores, private ratings and the game-by-game breakdown. Unrated games do not count towards the average. A manual result is marked **Not tracked**, not treated as measured playing time.
+
+In **Stats → Custom stats → New stat**, give the stat a name and choose **Player** (an on-pitch player is required) or **Team only** (no player). Choose a tally, a list of allowed values such as `Won, Lost, Contested`, or a whole-number range such as 1–5. These definitions belong to the current squad.
+
+Use **Match tracker → Custom stats** during play, even in no-score games. Each entry is timestamped and can be undone with **Undo last**. Match review and team reports show totals, choice counts or numeric averages. Player reports include only entries for that player. Archiving stops new entries without erasing the history. Once recorded, a stat's attribution and value type are fixed, and edits must still allow all recorded values. Custom stats never affect the scoreboard or appear on shared team sheets.
 
 ## Data and backups
 
@@ -20,7 +58,7 @@ No account, analytics or remote database is used. Data is in this browser profil
 
 Use a locked device, initials where possible and no sensitive notes. Browser storage is **not encrypted by the app** and is shared by sites on the same origin, including other projects on the same GitHub Pages hostname. For real squads use a trusted, dedicated origin and follow your club's safeguarding and data-protection policies. Only share sheets with authorised recipients.
 
-**Settings & backups → Download backup** exports all squads, ratings and notes as plain JSON. Keep this file private. Restore validates the file and asks before replacing all local data. Back up before switching browsers, installing on a new device, clearing site data or moving a standalone HTML file. File-mode storage varies by browser and file location. Private browsing, eviction or deleting the app can lose records.
+**Settings & backups → Download backup** exports all squads, ratings, notes and custom stats as plain JSON. Keep this file private. Restore validates the file and asks before replacing all local data. Back up before switching browsers, installing on a new device, clearing site data or moving a standalone HTML file. File-mode storage varies by browser and file location. Private browsing, eviction or deleting the app can lose records.
 
 ## Development and publishing
 

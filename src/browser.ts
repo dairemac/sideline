@@ -22,8 +22,9 @@ export function browserRepository(): WorkspaceRepository {
   }
 }
 
-export function download(filename: string, content: string, type = 'text/plain') {
-  const url = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }))
+export function download(filename: string, content: string | Blob, type = 'text/plain') {
+  const blob = typeof content === 'string' ? new Blob([content], { type: `${type};charset=utf-8` }) : content
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
@@ -39,12 +40,20 @@ export function downloadStoredData() {
 export const printSheet = () => window.print()
 export const canShare = () => typeof navigator.share === 'function'
 
-export async function shareSheet(text: string) {
+export function canShareFile(file: File) {
+  return canShare() && navigator.canShare?.({ files: [file] })
+}
+
+export async function shareSheet(content: string | File) {
+  if (typeof content !== 'string') {
+    await navigator.share({ title: 'Sideline team sheet', files: [content] })
+    return 'Shared PDF'
+  }
   if (canShare()) {
-    await navigator.share({ title: 'Sideline team sheet', text })
+    await navigator.share({ title: 'Sideline team sheet', text: content })
     return 'Shared team sheet'
   }
-  await navigator.clipboard.writeText(text)
+  await navigator.clipboard.writeText(content)
   return 'Copied team sheet'
 }
 

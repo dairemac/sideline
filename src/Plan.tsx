@@ -3,7 +3,7 @@ import {
   ArrowDown, ArrowRight, ArrowUp, Check, Clock3, Info, Pencil, Plus, Repeat2, Trash2, WandSparkles,
 } from 'lucide-react'
 import { changePlayer, duration, elapsed, matchState, timeText } from './match.ts'
-import { newId, playerById } from './model.ts'
+import { matchPlayer, newId } from './model.ts'
 import type { Change, Game } from './model.ts'
 import { canApply, forecast, suggest } from './rotations.ts'
 import { Actions, Empty, Modal, TimeFields } from './ui.tsx'
@@ -18,7 +18,7 @@ export function ChangeEditor({ game, squad, edit, at, current, immediate, close 
   const field = lineup.filter(id => id !== null)
   const bench = game.available.filter(id => !lineup.includes(id))
   const label = (id: string) => {
-    const p = playerById(squad, id)
+    const p = matchPlayer(squad, game, id)
     return `${p.number}. ${p.name}`
   }
   const title = immediate ? 'Make a sub' : current ? 'Edit change' : 'Plan a change'
@@ -111,8 +111,8 @@ export function ChangeList(props: MatchProps & { dueOnly?: boolean }) {
         </div>
         {group.map(p => <div key={p.id} className="change-row">
           <div className="change-players">
-            <span><ArrowDown />{playerById(squad, p.off).name}</span><ArrowRight />
-            <span><ArrowUp />{playerById(squad, p.on).name}</span>
+            <span><ArrowDown />{matchPlayer(squad, game, p.off).name}</span><ArrowRight />
+            <span><ArrowUp />{matchPlayer(squad, game, p.on).name}</span>
             {invalid.has(p.id) && <small>Line-up changed. Edit or skip this sub.</small>}
           </div>
           <div className="row">
@@ -158,7 +158,7 @@ export function Plan(props: MatchProps) {
       <div className="card-title"><h2>Projected time</h2><small>{timeText(duration(game))} match</small></div>
       <p className="hint"><Info />Time on the pitch if you follow this plan. Dark green shows actual time played.</p>
       {game.available.map(id => <div key={id} className="time-row">
-        <div className="split"><strong>{playerById(squad, id).name}</strong><span>{timeText(seconds.get(id)!)}</span></div>
+        <div className="split"><strong>{matchPlayer(squad, game, id).name}</strong><span>{timeText(seconds.get(id)!)}</span></div>
         <div className="bar">
           <span style={{ width: `${seconds.get(id)! / duration(game) * 100}%` }} />
           <span style={{ width: `${actual.get(id)! / duration(game) * 100}%` }} />

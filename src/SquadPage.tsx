@@ -1,106 +1,151 @@
 import { useState } from 'react'
 import {
-  Archive, ArchiveRestore, Check, CircleUserRound, ClipboardPaste, Info, Pencil, Plus,
+  Archive, ArchiveRestore, ChartColumn, Check, CircleUserRound, ClipboardPaste, Info, Pencil, Plus,
   Scale, Search, Settings2, Trash2, UserRound, Users,
 } from 'lucide-react'
-import { eligible, newId, nextNumber, playerById, positions, teamName } from './model.ts'
-import type { Coach, Edit, Player, Squad, Team } from './model.ts'
-import { setAvailable } from './match.ts'
+import {
+  eligible, matchPool, newId, nextNumber, playerById, playerName, positions, rosterLabel, teamName, usedNumbers,
+} from './model.ts'
+import type { Coach, Edit, Game, Player, PlayerInfo, Squad, Team } from './model.ts'
+import { addMatchPlayer, registerPlayers, setAvailable } from './match.ts'
+import type { PlayerScope } from './match.ts'
 import { balance } from './stats.ts'
-import { Actions, Confirm, Crest, Empty, Jersey, Modal } from './ui.tsx'
+import { Actions, Confirm, Crest, Empty, ExpandButton, FullScreen, Jersey, Modal } from './ui.tsx'
 
 type Props = { squad: Squad; edit: Edit<Squad> }
+type PlayerProps = Props & { showPlayer: (id: string) => void }
 type Editor<T> = Props & { current?: T; close: () => void }
 
-function TeamField({ squad, teamId }: { squad: Squad; teamId?: string }) {
-  return <label>Team<select name="team" defaultValue={teamId}>
-    {squad.teams.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}
-  </select></label>
-}
-
-function includeNew(squad: Squad, players: Player[]) {
-  squad.players.push(...players)
-  for (const game of squad.games) {
-    if (game.status === 'upcoming')
-      game.available.push(...players.filter(p => p.teamId === game.teamId).map(p => p.id))
+function PlayerPlacement({ squad, game, scope, choose }: {
+  squad: Squad; game: Game; scope: PlayerScope; choose: (scope: PlayerScope) => void
+}) {
+  const split = squad.teams.length > 1
+  function option(value: PlayerScope, label: string, hint: string) {
+    return <label className="check">
+      <input type="radio" name="scope" aria-label={label} checked={scope === value} onChange={() => choose(value)} />
+      <span>{label}<small>{hint}</small></span>
+    </label>
   }
+  return <fieldset className="placement">
+    <legend>Where should this player be added?</legend>
+    {option('game', 'This game only', 'Keep the guest in this match record, not on the squad list.')}
+    {option('squad', 'Add to squad', split ? 'Keep on the full player list without assigning a team.' :
+      'Keep on the player list and include in upcoming games.')}
+    {split && option('team', `Add to ${teamName(squad, game.teamId)}`, 'Join the squad and this team’s upcoming games.')}
+  </fieldset>
 }
 
-function PlayerForm({ squad, edit, current, close, bulk }: Editor<Player> & { bulk: boolean }) {
+export function PlayerForm({ squad, edit, current, close, bulk, game }: Editor<Player> & { bulk?: boolean; game?: Game }) {
   const [error, setError] = useState('')
   const [archiving, archive] = useState(false)
+  const [scope, choose] = useState<PlayerScope>('game')
+  const [existingId, select] = useState('')
+  const [numberInput, setNumber] = useState<string>()
+  const others = game ? matchPool(squad, game).filter(p => !game.available.includes(p.id)) : []
+  const existing = others.find(p => p.id === existingId)
+  const used = usedNumbers(squad, scope === 'game' ? game : undefined, current?.id)
+  const suggested = nextNumber(used)
+  const full = squad.fixedNumbers && !bulk && !existing && !current && suggested === null
+  const split = squad.teams.length > 1
   if (current && archiving) return <Confirm title="Archive player?" label="Archive player" danger close={close}
     confirm={() => edit(s => {
       playerById(s, current.id).archived = true
       for (const game of s.games) {
-        if (game.status === 'upcoming') setAvailable(game, game.available.filter(id => id !== current.id))
+        if (game.status === 'upcoming') setAvailable(game, game.available.filter(id => id !== current.id), s)
       }
     })}>
-    <p>{current.name} will be removed from upcoming games and sub plans. Live games and past stats are kept.</p>
+    <p>{playerName(squad, current)} will be removed from upcoming games and sub plans. Live games and past stats are kept.</p>
   </Confirm>
   return <Modal title={current ? 'Edit player' : bulk ? 'Add players' : 'Add player'} close={close}>
     <form className="stack" onSubmit={e => {
       e.preventDefault()
+      if (game && existing) {
+        edit(s => {
+          const match = s.games.find(g => g.id === game.id)!
+          setAvailable(match, [...match.available, existing.id], s)
+        })
+        close()
+        return
+      }
       const form = new FormData(e.currentTarget)
-      const teamId = String(form.get('team'))
+      const teamId = split ? String(form.get('team') ?? '') || null : squad.teams[0].id
       const names = String(form.get('name')).split('\n').map(n => n.trim()).filter(Boolean)
       if (!names.length || names.some(n => n.length > 80)) return setError('Enter names of 1 to 80 characters each.')
-      const players: Player[] = []
+      const players: PlayerInfo[] = []
+      const numbers = new Set(used)
       for (const name of names) {
-        const number = bulk ? nextNumber([...squad.players, ...players]) : Number(form.get('number'))
-        if (!number) return setError('There are only 99 jersey numbers. Archive unused players first.')
-        if (squad.players.some(p => p.id !== current?.id && !p.archived && p.number === number))
-          return setError(`Number ${number} is already taken. Choose a different number.`)
+        let number = current?.number ?? null
+        if (squad.fixedNumbers) {
+          number = bulk ? nextNumber(numbers) : Number(form.get('number'))
+          if (!number) return setError('There are only 99 jersey numbers. Check open games or archive unused players.')
+          if (numbers.has(number)) return setError(`Number ${number} is already taken. Choose a different number.`)
+          numbers.add(number)
+        } else if (number !== null && numbers.has(number)) number = null
         players.push({
-          id: current?.id ?? newId(), name, number, teamId, archived: false,
+          id: current?.id ?? newId(), name, number,
           position: positions.find(p => p === form.get('position')) ?? 'Any position',
         })
       }
       edit(s => {
-        if (current) Object.assign(playerById(s, current.id), players[0])
-        else includeNew(s, players)
+        if (game) addMatchPlayer(s, game.id, players[0], scope)
+        else if (current) Object.assign(playerById(s, current.id), players[0], { teamId, archived: false })
+        else registerPlayers(s, players, teamId)
       })
       close()
     }}>
-      {bulk ? <label>One name per line<textarea name="name" rows={7} placeholder={'Sam Kelly\nAlex Ryan'} required /></label> :
+      {!!others.length && <label>Choose player<select value={existingId} onChange={e => { select(e.target.value); setError('') }}>
+        <option value="">New player</option>
+        {others.map(p => <option key={p.id} value={p.id}>{rosterLabel(squad, p)}</option>)}
+      </select></label>}
+      {existing ? <p>Add {playerName(squad, existing)} to this game’s bench without changing the regular player list.</p> :
+        bulk ? <label>One name per line<textarea name="name" rows={7} placeholder={'Sam Kelly\nAlex Ryan'} required /></label> :
         <>
           <label>Player name<input name="name" maxLength={80} required defaultValue={current?.name} placeholder="First name or nickname" /></label>
-          <div className="pair">
-            <label>Jersey number<input name="number" type="number" required min={1} max={99}
-              defaultValue={current?.number ?? nextNumber(squad.players) ?? ''} /></label>
+          <div className={squad.fixedNumbers ? 'pair' : undefined}>
+            {squad.fixedNumbers && <label>Jersey number<input name="number" type="number" required min={1} max={99}
+              value={numberInput ?? current?.number ?? suggested ?? ''} onChange={e => { setNumber(e.target.value); setError('') }} /></label>}
             <label>Preferred position<select name="position" defaultValue={current?.position}>
               {positions.map(pos => <option key={pos}>{pos}</option>)}
             </select></label>
           </div>
         </>}
-      <TeamField squad={squad} teamId={current?.teamId} />
+      {game && !existing && <PlayerPlacement squad={squad} game={game} scope={scope} choose={scope => { choose(scope); setError('') }} />}
+      {!game && split && <label>Team<select name="team" defaultValue={current?.teamId ?? ''}>
+        <option value="">Squad only</option>
+        {squad.teams.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}
+      </select></label>}
       {current && !current.archived && <button type="button" className="link danger-text" onClick={() => archive(true)}>
         <Archive /> Archive player
       </button>}
-      {!current && <p className="hint"><Info />{bulk && 'Jersey numbers are assigned automatically. '}
-        New players join this team’s upcoming games. Use initials if you prefer.</p>}
+      {!current && !game && <p className="hint"><Info />{bulk && squad.fixedNumbers && 'Jersey numbers are assigned automatically. '}
+        {split ? 'Choose a team to include players in its upcoming games.' : 'New players join upcoming games.'} Use initials if you prefer.</p>}
       {error && <p role="alert">{error}</p>}
-      <Actions close={close} label={current?.archived ? 'Restore player' : current ? 'Save player' : bulk ? 'Add players' : 'Add player'} />
+      {full && <p role="alert">All 99 jersey numbers are in use.</p>}
+      <Actions close={close} disabled={full}
+        label={game ? 'Add to bench' : current?.archived ? 'Restore player' : current ? 'Save player' : bulk ? 'Add players' : 'Add player'} />
     </form>
   </Modal>
 }
 
-function Players({ squad, edit }: Props) {
+function Players({ squad, edit, showPlayer }: PlayerProps) {
   const [query, search] = useState('')
   const [filter, setFilter] = useState('all')
   const [form, showForm] = useState<Player | 'new' | 'bulk' | null>(null)
+  const split = squad.teams.length > 1
   const players = squad.players.filter(p =>
-    (filter === 'archived' ? p.archived : !p.archived && (filter === 'all' || p.teamId === filter))
-    && `${p.name} ${p.number}`.toLowerCase().includes(query.toLowerCase().trim()),
-  ).sort((a, b) => a.number - b.number)
+    (filter === 'archived' ? p.archived : !p.archived && (filter === 'all' || (p.teamId ?? 'unassigned') === filter))
+    && `${p.name} ${rosterLabel(squad, p)}`.toLowerCase().includes(query.toLowerCase().trim()),
+  )
+  if (squad.fixedNumbers) players.sort((a, b) => (a.number ?? 0) - (b.number ?? 0))
   return <>
     <div className="split toolbar">
       <div className="row">
         <div className="search"><Search /><input type="search" aria-label="Find player" placeholder="Find player"
           value={query} onChange={e => search(e.target.value)} /></div>
         <select aria-label="Filter players" value={filter} onChange={e => setFilter(e.target.value)}>
-          <option value="all">All teams</option>
-          {squad.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <option value="all">{split ? 'All players' : 'Active players'}</option>
+          {split && <option value="unassigned">Squad only</option>}
+          {split && squad.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           <option value="archived">Archived</option>
         </select>
       </div>
@@ -111,13 +156,18 @@ function Players({ squad, edit }: Props) {
     </div>
     <div className="card">
       {!players.length && <Empty icon={<Users />} title={squad.players.length ? 'No matching players' : 'Add your first players'}>
-        <p>{squad.players.length ? 'Try another search or team.' : 'Paste the squad list or add players one at a time.'}</p>
+        <p>{squad.players.length ? 'Try another search or filter.' : 'Paste the squad list or add players one at a time.'}</p>
       </Empty>}
-      {players.map(p => <button className="list-row" key={p.id} onClick={() => showForm(p)}>
-        <Jersey kit={squad.kit} number={p.number} />
-        <strong>{p.name}</strong><span>{p.position}</span><span>{teamName(squad, p.teamId)}</span>
-        {p.archived ? <ArchiveRestore /> : <Pencil />}
-      </button>)}
+      {players.map(p => <div className="action-row" key={p.id}>
+        <button className="list-row" onClick={() => showForm(p)}>
+          <Jersey design={squad} number={squad.fixedNumbers ? p.number : null} />
+          <strong>{playerName(squad, p)}</strong><span>{p.position}</span><span>{split && teamName(squad, p.teamId)}</span>
+          {p.archived ? <ArchiveRestore /> : <Pencil />}
+        </button>
+        <button className="icon" title="Player stats" aria-label={`Stats for ${playerName(squad, p)}`} onClick={() => showPlayer(p.id)}>
+          <ChartColumn />
+        </button>
+      </div>)}
     </div>
     {form && <PlayerForm squad={squad} edit={edit} close={() => showForm(null)}
       bulk={form === 'bulk'} current={typeof form === 'object' ? form : undefined} />}
@@ -177,7 +227,7 @@ function TeamForm({ squad, edit, current, close }: Editor<Team>) {
   if (current && remove && other) return <Confirm title="Remove team?" label="Remove team" close={close} danger
     confirm={() => edit(s => {
       s.teams = s.teams.filter(t => t.id !== current.id)
-      s.players.forEach(p => { if (p.teamId === current.id) p.teamId = other.id })
+      s.players.forEach(p => { if (p.teamId === current.id || s.teams.length === 1) p.teamId = other.id })
     })}><p>Remove {current.name} and move its players to {other.name}?</p></Confirm>
   return <Modal title={current ? 'Edit team' : 'New team'} close={close}>
     <form className="stack" onSubmit={e => {
@@ -209,7 +259,7 @@ function TeamForm({ squad, edit, current, close }: Editor<Team>) {
         <div className="choice-list">{squad.players.filter(p => !p.archived).map(p =>
           <label className="check" key={p.id}>
             <input type="checkbox" name="player" value={p.id} defaultChecked={p.teamId === current?.id} />
-            {p.name}<small>{teamName(squad, p.teamId)}</small>
+            {rosterLabel(squad, p)}<small>{teamName(squad, p.teamId)}</small>
           </label>)}</div>
       </>}
       {canRemove && <button type="button" className="link danger-text" onClick={() => setRemove(true)}><Trash2 />Remove team</button>}
@@ -222,11 +272,33 @@ function TeamForm({ squad, edit, current, close }: Editor<Team>) {
 function Teams({ squad, edit }: Props) {
   const [form, showForm] = useState<Team | 'new' | null>(null)
   const [preview, setPreview] = useState<Map<string, string> | null>(null)
+  const [expanded, expand] = useState(false)
+  const unassigned = squad.players.filter(p => !p.archived && p.teamId === null)
+  const cards = <div className="team-grid">
+    {squad.teams.map(t => {
+      const players = preview ? squad.players.filter(p => preview.get(p.id) === t.id) : eligible(squad, t.id)
+      return <section className="card pad" key={t.id}>
+        <div className="split">
+          <h2>{t.name} <span className="count">{players.length}</span></h2>
+          {!expanded && !preview && <button className="icon" aria-label={`Edit ${t.name}`} onClick={() => showForm(t)}><Pencil /></button>}
+        </div>
+        <p className="row"><UserRound />{squad.coaches.find(c => c.id === t.coachId)?.name ?? 'No lead coach'}</p>
+        <div className="chips">{players.map(p => <span key={p.id}>{rosterLabel(squad, p)}</span>)}</div>
+        {!players.length && <p>{expanded ? 'No players' : 'Edit this team or balance teams to assign players.'}</p>}
+      </section>
+    })}
+    {!preview && !!unassigned.length && <section className="card pad">
+      <h2>Squad only <span className="count">{unassigned.length}</span></h2>
+      <p>Available to pick for any team, but not automatically included in new games.</p>
+      <div className="chips">{unassigned.map(p => <span key={p.id}>{rosterLabel(squad, p)}</span>)}</div>
+    </section>}
+  </div>
   return <>
     <div className="split toolbar">
       <p>{preview ? 'Preview based on squad size, goalkeepers and past ratings. Existing games won’t change.' :
-        'One squad can field multiple teams. Each player belongs to one team by default.'}</p>
-      <div className="row">
+        'Your squad is the full player list. Only split it into teams if you field more than one side, such as Blue and Gold.'}</p>
+      <div className="row wrap">
+        <ExpandButton open={() => expand(true)} />
         {preview ? <>
           <button className="btn" onClick={() => setPreview(null)}>Cancel</button>
           <button className="btn primary" onClick={() => {
@@ -242,25 +314,14 @@ function Teams({ squad, edit }: Props) {
         </>}
       </div>
     </div>
-    <div className="team-grid">
-      {squad.teams.map(t => {
-        const players = preview ? squad.players.filter(p => preview.get(p.id) === t.id) : eligible(squad, t.id)
-        return <section className="card pad" key={t.id}>
-          <div className="split">
-            <h2>{t.name} <span className="count">{players.length}</span></h2>
-            {!preview && <button className="icon" aria-label={`Edit ${t.name}`} onClick={() => showForm(t)}><Pencil /></button>}
-          </div>
-          <p className="row"><UserRound />{squad.coaches.find(c => c.id === t.coachId)?.name ?? 'No lead coach'}</p>
-          <div className="chips">{players.map(p => <span key={p.id}>{p.name}</span>)}</div>
-          {!players.length && <p>Edit this team or balance teams to assign players.</p>}
-        </section>
-      })}
-    </div>
+    {expanded ? <FullScreen title={`${squad.name} · ${preview ? 'Proposed teams' : 'Teams'}`} close={() => expand(false)}>
+      {cards}
+    </FullScreen> : cards}
     {form && <TeamForm squad={squad} edit={edit} current={form === 'new' ? undefined : form} close={() => showForm(null)} />}
   </>
 }
 
-export function SquadPage({ squad, edit, settings }: Props & { settings: () => void }) {
+export function SquadPage({ squad, edit, settings, showPlayer }: PlayerProps & { settings: () => void }) {
   const [tab, select] = useState('Players')
   const tabs = [
     ['Players', squad.players.filter(p => !p.archived).length],
@@ -274,7 +335,7 @@ export function SquadPage({ squad, edit, settings }: Props & { settings: () => v
     </div>
     <div className="tabs">{tabs.map(([name, count]) => <button key={name}
       aria-pressed={tab === name} onClick={() => select(name)}>{name}<span className="count">{count}</span></button>)}</div>
-    {tab === 'Players' && <Players squad={squad} edit={edit} />}
+    {tab === 'Players' && <Players squad={squad} edit={edit} showPlayer={showPlayer} />}
     {tab === 'Teams' && <Teams squad={squad} edit={edit} />}
     {tab === 'Coaches' && <Coaches squad={squad} edit={edit} />}
   </>
