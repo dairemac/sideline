@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Archive, ArchiveRestore, ChartColumn, Info, Pencil, Plus } from 'lucide-react'
 import { customStatSchema, newId } from './model.ts'
-import type { CustomEntry, CustomStat, Edit, Game, Squad } from './model.ts'
-import { customTotals, validStatValue } from './stats.ts'
+import type { CustomStat, Edit, Game, Squad } from './model.ts'
+import { customEntries, customTotals, validStatValue } from './stats.ts'
 import { Actions, Empty, Modal } from './ui.tsx'
 
 type Props = { squad: Squad; edit: Edit<Squad> }
@@ -10,8 +10,7 @@ type Props = { squad: Squad; edit: Edit<Squad> }
 function StatForm({ squad, edit, current, close }: Props & { current?: CustomStat; close: () => void }) {
   const [type, choose] = useState<string>(current?.values.type ?? 'count')
   const [error, fail] = useState('')
-  const entries = current ? squad.games.flatMap(g => g.events)
-    .filter((e): e is CustomEntry => e.type === 'custom' && e.statId === current.id) : []
+  const entries = current ? squad.games.flatMap(customEntries).filter(e => e.statId === current.id) : []
   const used = entries.length > 0
   return <Modal title={current ? 'Edit stat' : 'New stat'} close={close}>
     <form className="stack" onSubmit={e => {
@@ -67,7 +66,7 @@ export function CustomStats({ squad, edit }: Props) {
   const [form, show] = useState<CustomStat | 'new' | null>(null)
   return <>
     <div className="split toolbar">
-      <p>Record these in the live tracker. Archiving hides a stat from future entry but keeps its history.</p>
+      <p>Record these live or when entering a result. Archiving stops new entries and keeps the history.</p>
       <button className="btn primary" onClick={() => show('new')}><Plus />New stat</button>
     </div>
     <div className="card">

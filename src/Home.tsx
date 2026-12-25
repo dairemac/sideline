@@ -1,8 +1,9 @@
 import { ArrowRight, CalendarDays, ChartColumn, ChevronRight, Clock3, MapPin, Plus, UserRound, Users } from 'lucide-react'
 import { FieldLines } from './Lineup.tsx'
-import { elapsed, fixtures, matchState, result, results, scoreboard, scoreText, slots, timeText } from './match.ts'
+import { elapsed, fixtures, matchState, result, results, scoreboard, scoreText, timeText } from './match.ts'
 import { localDate, matchPlayer, teamName } from './model.ts'
 import type { Game, Squad } from './model.ts'
+import { playingArea, slots } from './sports.ts'
 import { Crest, dateLabel, Jersey } from './ui.tsx'
 
 type HomeProps = {
@@ -29,21 +30,22 @@ function FeaturedGame({ game, squad, now, open }: Pick<HomeProps, 'squad' | 'now
       </div>
       <h2>{teamName(squad, game.teamId)} <em>vs</em> {game.opponent}</h2>
       <div className="row feature-meta">
-        {live && game.rules.scoring ? <strong>{scoreText(us)} : {scoreText(them)}</strong> :
+        {live && game.rules.scoring ? <strong>{scoreText(us, game)} : {scoreText(them, game)}</strong> :
           <span><CalendarDays />{dateLabel(game.date)} · {game.date.slice(11)}</span>}
         {game.venue && <span><MapPin />{game.venue}</span>}
       </div>
       <div className="row feature-action">
         <button className="btn" onClick={() => open(game)}>{live ? 'Open tracker' : 'Open line-up'}<ArrowRight /></button>
-        <span>{due ? 'Substitution due' : `${picked}/${game.rules.size} ${live ? 'on pitch' : 'picked'}`}</span>
+        <span>{due ? 'Substitution due' : `${picked}/${game.rules.size} ${live ? `on ${playingArea(game.sport)}` : 'picked'}`}</span>
       </div>
     </div>
-    <button className="preview-pitch pitch" aria-label={live ? 'View live game' : 'View team on pitch'} onClick={() => open(game)}>
-      <FieldLines />
-      {slots(game.formation).map(({ x, y }, i) => {
+    <button className="preview-pitch pitch" data-sport={game.sport}
+      aria-label={live ? 'View live game' : `View team on ${playingArea(game.sport)}`} onClick={() => open(game)}>
+      <FieldLines sport={game.sport} />
+      {slots(game.formation, game.sport).map(({ x, y, position }, i) => {
         const id = lineup[i]
         return <span key={i} style={{ left: `${100 - y}%`, top: `${x}%` }}>
-          {id ? <Jersey design={squad} keeper={i === 0} number={matchPlayer(squad, game, id).number} /> : <Plus />}
+          {id ? <Jersey design={squad} keeper={position === 'Goalkeeper'} number={matchPlayer(squad, game, id).number} /> : <Plus />}
         </span>
       })}
     </button>
@@ -76,7 +78,7 @@ function MatchList({ squad, now, games, open, more, title }: Pick<HomeProps, 'sq
         {live ? <span className="pill live"><Clock3 />{g.plan.some(p => p.at <= at) ? 'Sub due' : timeText(at)}</span> :
           g.status === 'upcoming' ? <strong>{g.date.slice(11)}</strong> :
           <span className="home-result">
-            {g.rules.scoring && <b>{scoreText(us)} : {scoreText(them)}</b>}
+            {g.rules.scoring && <b>{scoreText(us, g)} : {scoreText(them, g)}</b>}
             <span className={`pill ${outcome?.toLowerCase() ?? ''}`}>{outcome ?? 'Played'}</span>
           </span>}
         <ChevronRight />
@@ -98,7 +100,7 @@ export function Home(props: HomeProps) {
     <div className="split page-heading home-heading">
       <div className="row">
         <Crest kit={squad.kit} />
-        <div><h1>{squad.name}</h1><p>{squad.sport}{squad.teams.length > 1 && ` · ${squad.teams.length} teams`}</p></div>
+        <div><h1>Home</h1><p>{squad.name} · {squad.sport}{squad.teams.length > 1 && ` · ${squad.teams.length} teams`}</p></div>
       </div>
       <div className="row">
         {squad.demo && <button className="btn" onClick={newSquad}>Create your squad</button>}

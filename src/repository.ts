@@ -1,7 +1,8 @@
-import { duration, layouts, move, periodEnd, statTypes } from './match.ts'
+import { duration, move, periodEnd } from './match.ts'
 import { lockNumbers, workspaceSchema } from './model.ts'
 import type { Change, CustomStat, Game, Workspace } from './model.ts'
-import { validEntry } from './stats.ts'
+import { layouts, scoreParts, statTypes } from './sports.ts'
+import { manualProblem, validEntry } from './stats.ts'
 
 export interface WorkspaceRepository {
   load(): Promise<Workspace | null>
@@ -17,7 +18,7 @@ function validGame(game: Game, players: Set<string>, customStats: CustomStat[]) 
   const active = starting.filter(id => id !== null)
   const validChange = (p: Change) => p.at < duration(game) && p.on !== p.off
     && available.includes(p.on) && available.includes(p.off)
-  if (!layouts(game.rules.size).some(layout => layout.join() === game.formation.join())
+  if (!layouts(game.rules.size, game.sport).some(layout => layout.join() === game.formation.join())
     || !unique(game.guests.map(p => p.number).filter(n => n !== null))
     || (jerseyNumbers && (status === 'upcoming' || !unique(Object.values(jerseyNumbers))
       || Object.keys(jerseyNumbers).length !== available.length || !available.every(id => id in jerseyNumbers)))
@@ -30,9 +31,19 @@ function validGame(game: Game, players: Set<string>, customStats: CustomStat[]) 
     || (clock.since !== null && status !== 'live')
     || (status === 'upcoming' && (events.length || clock.elapsed))
     || (game.scoreCorrection && (status !== 'finished' || game.manualResult || !game.rules.scoring))
+    || (game.manualResult && (events.length || clock.elapsed))
+    || (game.manualStats && (!game.manualResult || manualProblem(game, game.manualStats, game.manualResult, customStats)))
     || (status !== 'finished' && (game.manualResult || Object.keys(ratings).length))) return false
 
+  const scores = game.manualResult ?? game.scoreCorrection
+  if (scores) {
+    const fields = scoreParts(game)
+    if (Object.values(scores).some(score =>
+      (!fields.goal && score.goal) || (!fields.point && score.point) || (!fields.two && score.two))) return false
+  }
+
   const lineup = [...starting]
+  const allowed = statTypes(game)
   let last = 0
   for (const event of events) {
     if (event.at < last || event.at > periodEnd(game)) return false
@@ -41,7 +52,7 @@ function validGame(game: Game, players: Set<string>, customStats: CustomStat[]) 
         || (event.planned && !validChange(event.planned))) return false
       move(lineup, event.slot, event.on)
     }
-    if (event.type === 'stat' && (!statTypes(game.rules).includes(event.kind)
+    if (event.type === 'stat' && (!allowed.includes(event.kind)
       || (event.playerId && (event.side !== 'us' || !lineup.includes(event.playerId))))) return false
     if (event.type === 'custom') {
       const stat = customStats.find(s => s.id === event.statId)

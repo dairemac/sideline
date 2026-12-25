@@ -57,11 +57,43 @@ export async function shareSheet(content: string | File) {
   return 'Copied team sheet'
 }
 
-export async function enableOffline() {
-  if (!portable && import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    await navigator.serviceWorker.register('./sw.js')
-    await navigator.serviceWorker.ready
-    return true
+const supportsOffline = !portable && import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol.startsWith('http')
+
+export function watchUpdates(notify: () => void) {
+  if (!supportsOffline) return
+  const service = navigator.serviceWorker
+  let current = service.controller
+  function changed() {
+    if (current && service.controller && service.controller !== current) notify()
+    current = service.controller
   }
-  return false
+  service.addEventListener('controllerchange', changed)
+  return () => service.removeEventListener('controllerchange', changed)
+}
+
+export async function enableOffline() {
+  if (!supportsOffline) return false
+  await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+  await navigator.serviceWorker.ready
+  return true
+}
+
+export async function checkForUpdates() {
+  const registration = await navigator.serviceWorker.ready
+  const previous = registration.active
+  await registration.update()
+  const next = registration.installing ?? registration.waiting ?? registration.active
+  if (!next) throw new Error('Offline installation not found.')
+  if (next === previous) return false
+  await new Promise<void>((resolve, reject) => {
+    const changed = () => {
+      if (next.state !== 'activated' && next.state !== 'redundant') return
+      next.removeEventListener('statechange', changed)
+      if (next.state === 'activated') resolve()
+      else reject(new Error('The update could not be installed.'))
+    }
+    next.addEventListener('statechange', changed)
+    changed()
+  })
+  return true
 }

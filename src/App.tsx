@@ -3,7 +3,7 @@ import {
   CalendarDays, ChartColumn, Check, ChevronDown, CircleCheck, Database, Download, HardDrive,
   House, Info, Plus, Settings, ShieldCheck, Trash2, Upload, Users,
 } from 'lucide-react'
-import { download, downloadStoredData, enableOffline, portable } from './browser.ts'
+import { checkForUpdates, download, downloadStoredData, enableOffline, portable, watchUpdates } from './browser.ts'
 import { demoWorkspace } from './demo.ts'
 import { GameForm, SquadForm } from './forms.tsx'
 import { Games, Stats } from './History.tsx'
@@ -24,12 +24,15 @@ function backup(data: Workspace) {
   download(`sideline-${localDate(new Date()).slice(0, 10)}.json`, JSON.stringify(data), 'application/json')
 }
 
-function SettingsDialog({ data, squad, replace, ready, close, squadSettings }: {
+function SettingsDialog({ data, squad, replace, ready, close, squadSettings, updateReady, canReload }: {
   data: Workspace; squad?: Squad; replace: (data: Workspace) => void; ready: boolean; close: () => void; squadSettings: () => void
+  updateReady: boolean; canReload: boolean
 }) {
   const [removing, remove] = useState(false)
   const [restore, confirm] = useState<Workspace | null>(null)
   const [error, fail] = useState('')
+  const [checking, check] = useState(false)
+  const [feedback, report] = useState('')
   const input = useRef<HTMLInputElement>(null)
   if (restore) return <Confirm title="Replace all local data?" label="Restore backup" danger close={close}
     confirm={() => replace(restore)}>
@@ -54,6 +57,22 @@ function SettingsDialog({ data, squad, replace, ready, close, squadSettings }: {
         <strong>{portable ? 'Standalone offline file' : ready ? 'Ready for offline use' : 'Offline installation not confirmed'}</strong>
         <p>{portable ? 'Your records are not inside the HTML file. Download a backup before moving, renaming or replacing it.' :
           'To install, use Add to Home Screen in Safari or Install app in Chrome. Check offline access before a match.'}</p>
+        {ready && <div className="row wrap">
+          <button className="link" disabled={checking || updateReady} onClick={async () => {
+            check(true)
+            report('')
+            try {
+              if (!await checkForUpdates()) report('Sideline is up to date.')
+            } catch (error) {
+              report(`Could not check for updates: ${errorMessage(error)}`)
+            } finally {
+              check(false)
+            }
+          }}>{updateReady ? 'Update ready' : checking ? 'Checking…' : 'Check for updates'}</button>
+          {updateReady && <button className="btn small" disabled={!canReload || checking}
+            onClick={() => location.reload()}>Reload update</button>}
+        </div>}
+        {!updateReady && feedback && <p role="status">{feedback}</p>}
       </div>
       <h3 className="row"><Database />All squads</h3>
       <p>Clearing site data or using private browsing can erase records. Backups contain names, ratings and notes in plain text. Store them securely.</p>
@@ -128,8 +147,10 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
   const [dialog, show] = useState<Dialog | null>(null)
   const [revision, resetView] = useState(0)
   const [ready, setReady] = useState(false)
+  const [updateReady, setUpdateReady] = useState(false)
   const [offlineError, setOfflineError] = useState('')
   const running = data?.squads.some(s => s.games.some(g => g.status === 'live' && g.clock.since !== null))
+  useEffect(() => { document.title = `${page} - Sideline` }, [page])
   useEffect(() => {
     function onChange() {
       setPage(currentPage())
@@ -141,7 +162,9 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
   useEffect(() => {
+    const stop = watchUpdates(() => setUpdateReady(true))
     enableOffline().then(setReady).catch(error => setOfflineError(errorMessage(error)))
+    return stop
   }, [])
   useEffect(() => {
     if (!running) return
@@ -220,12 +243,16 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
         </div>
       </div>
     </header>
-    <main className="container">
+    <main className="container" aria-label={page}>
       {error && <div role="alert" className="notice warning split">
         <span>Changes not saved. {error}</span>
         <button className="btn small" onClick={() => backup(data)}>Download backup</button>
       </div>}
       {offlineError && <p className="notice warning">Offline setup failed: {offlineError}</p>}
+      {updateReady && <div className="notice split" role="status">
+        Sideline update ready. Reload when convenient.
+        <button className="btn small" disabled={saving || !!error} onClick={() => location.reload()}>Reload update</button>
+      </div>}
       {page !== 'Home' && !!unselected.length && <div className="other-games">
         {unselected.map(g => <button key={g.id} className="pill live" onClick={() => open(g)}>
           Live · {squad!.teams.find(t => t.id === g.teamId)?.name} vs {g.opponent}
@@ -244,18 +271,21 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
               })
               navigate('Games')
             }} /> :
-          <div className="card"><Empty icon={<CalendarDays />} title="Plan your first match">
+          <><h1 className="page-heading">Matchday</h1><div className="card"><Empty icon={<CalendarDays />} title="Plan your first match">
             <p>Set the format, pick a team and plan substitutions.</p>
             <button className="btn primary" onClick={create}><Plus />New game</button>
-          </Empty></div>)}
+          </Empty></div></>)}
         {page === 'Squad' && <SquadPage squad={squad} edit={editSquad} showPlayer={showPlayer} settings={() => show('edit-squad')} />}
         {section === 'Games' && <Games squad={squad} open={open} now={now} create={create} editDetails={editDetails}
           resultsTab={page === 'Results'} navigate={navigate} />}
         {stats && <Stats squad={squad} edit={editSquad} open={open} now={now} showPlayer={showPlayer}
           playerId={playerId} view={page} navigate={navigate} />}
-      </div> : <div className="card"><Empty title="Set up Sideline" icon={<Users />}>
-        <button className="btn primary" onClick={() => show('new-squad')}><Plus />New squad</button>
-      </Empty></div>}
+      </div> : <>
+        <h1 className="page-heading">{page}</h1>
+        <div className="card"><Empty title="Set up Sideline" icon={<Users />}>
+          <button className="btn primary" onClick={() => show('new-squad')}><Plus />New squad</button>
+        </Empty></div>
+      </>}
       <footer>
         {squad?.demo && <span><Info />Sample squad · <button className="link" onClick={() => show('new-squad')}>Create your own</button></span>}
         <button className="plain" onClick={() => show('settings')}>
@@ -268,6 +298,7 @@ export function App({ repository }: { repository: WorkspaceRepository }) {
     {dialog === 'player' && squad && game && game.status !== 'finished' &&
       <PlayerForm squad={squad} edit={editSquad} game={game} close={close} />}
     {dialog === 'settings' && <SettingsDialog data={data} ready={ready} squad={squad} close={close} squadSettings={() => show('edit-squad')}
+      updateReady={updateReady} canReload={!saving && !error}
       replace={next => { replace(next); resetView(n => n + 1); navigate('Matchday') }} />}
     {(dialog === 'new-squad' || dialog === 'edit-squad') && <SquadForm current={dialog === 'edit-squad' ? squad : undefined}
       close={close} save={saved => {

@@ -6,12 +6,13 @@ import {
 import { CustomSummary } from './CustomStats.tsx'
 import {
   duration, elapsed, matchState, move, pause, periodEnd, result,
-  scoreboard, scoreText, setClock, start, statNames, statTypes, timeText, total, undo,
+  scoreboard, scoreText, setClock, start, timeText, total, undo,
 } from './match.ts'
 import { matchPlayer, newId, teamName } from './model.ts'
 import type { CustomEntry, CustomStat, Game, Kind, MatchEvent, Rating, Squad } from './model.ts'
 import { ChangeEditor, ChangeList } from './Plan.tsx'
-import { customTotals, validEntry } from './stats.ts'
+import { gameStart, playingArea, sportFamily, statLabel, statNames, statPoints, statTypes } from './sports.ts'
+import { customTotals, reportKinds, teamStats, timeKnown, validEntry } from './stats.ts'
 import { Actions, Empty, Jersey, Modal, TimeFields } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
 
@@ -21,7 +22,8 @@ function ScoreDisplay({ game, squad }: Pick<MatchProps, 'game' | 'squad'>) {
   return <div className="scoreboard">
     {(['us', 'them'] as const).map(side => <div key={side}>
       <span>{side === 'us' ? teamName(squad, game.teamId) : game.opponent}</span>
-      {game.rules.scoring && <strong>{scoreText(scores[side])} <small>({total(scores[side], game.rules)})</small></strong>}
+      {game.rules.scoring && <strong>{scoreText(scores[side], game)}
+        {sportFamily(game.sport) === 'Gaelic' && <small> ({total(scores[side], game)})</small>}</strong>}
     </div>)}
     <b>{outcome ?? 'vs'}</b>
   </div>
@@ -117,15 +119,18 @@ function Scoring({ game, edit, at, squad }: MatchProps) {
       <h2>Record an event</h2>
       {(['us', 'them'] as const).map(side => <div key={side}>
         <h3>{side === 'us' ? teamName(squad, game.teamId) : game.opponent}</h3>
-        <div className="event-buttons">{statTypes(game.rules).map(kind =>
-          <button key={kind} className={`btn ${kind}`} aria-label={`${side === 'us' ? 'Our' : 'Opposition'} ${statNames[kind]}`}
+        <div className={`event-buttons${sportFamily(game.sport) === 'Gaelic' ? '' : ' sport-events'}`}>{statTypes(game).map(kind =>
+          <button key={kind} className={`btn${kind === 'goal' || statPoints[kind] ? ' scoring-event' : ''}`}
+            aria-label={`${side === 'us' ? 'Our' : 'Opposition'} ${statNames[kind]}`}
             onClick={() => {
               const time = elapsed(game, Date.now())
               if (side === 'us' && lineup.some(Boolean)) set({ kind, time })
               else record(side, kind, time, null)
-            }}>{kind === 'two' ? '2 pts' : statNames[kind]}</button>)}</div>
+            }}>{kind === 'two' && sportFamily(game.sport) === 'Gaelic' ? '2 pts' : statNames[kind]}
+            {statPoints[kind] && sportFamily(game.sport) !== 'Gaelic' && <b>+{statPoints[kind]}</b>}</button>)}</div>
       </div>)}
-      {game.rules.scoring && <p className="hint">A goal is worth {game.rules.goalValue} {game.rules.goalValue === 1 ? 'point' : 'points'}. Totals are in brackets.</p>}
+      {game.rules.scoring && sportFamily(game.sport) === 'Gaelic' &&
+        <p className="hint">A goal is worth {game.rules.goalValue} {game.rules.goalValue === 1 ? 'point' : 'points'}. Totals are in brackets.</p>}
     </section>
     {pending && <Modal title={`${statNames[pending.kind]} at ${timeText(pending.time)}`} close={() => set(null)}>
       <div className="stack">
@@ -167,7 +172,7 @@ function CustomTracking({ game, squad, edit, lineup }: MatchProps & { lineup: Ga
         <span className="count">{totals.get(stat.id)?.count ?? 0}</span>
       </button>)}
     </div>}
-    {!lineup.some(Boolean) && active.some(stat => stat.perPlayer) && <p>Put players on the pitch to record player stats.</p>}
+    {!lineup.some(Boolean) && active.some(stat => stat.perPlayer) && <p>Put players on the {playingArea(game.sport)} to record player stats.</p>}
     {pending && <Modal title={`${pending.stat.name} at ${timeText(pending.at)}`} close={close}>
       <div className="stack">
         {pending.stat.perPlayer && !pending.playerId ?
@@ -202,7 +207,7 @@ export function Tracker(props: MatchProps & { addPlayer: () => void }) {
   const players = lineup.filter(Boolean).length
   const close = () => show(null)
   if (game.status === 'upcoming') return <section className="card">
-    <Empty title="Ready for throw-in" icon={<Radio />}>
+    <Empty title={`Ready for ${gameStart(game.sport).toLowerCase()}`} icon={<Radio />}>
       <p>Start the game to track {game.rules.scoring && 'scores, '}playing time and substitutions. The clock stops at each break.</p>
       <p>{players} starters · {game.available.length - players} subs · {game.plan.length} changes planned</p>
       <button className="btn" onClick={addPlayer}><UserRoundPlus />Add player</button>
@@ -258,10 +263,11 @@ export function Tracker(props: MatchProps & { addPlayer: () => void }) {
   </div>
 }
 
-export function Review(props: MatchProps) {
+export function Review(props: MatchProps & { editResult: () => void }) {
   const { squad, game, at, edit } = props
   const { seconds, played } = matchState(game, at)
-  return <div className="match-layout">
+  const totals = teamStats([game])
+  return <div className={`match-layout${game.manualResult ? ' manual-review' : ''}`}>
     <div className="stack">
       <section className="card"><ScoreDisplay {...props} /></section>
       {game.scoreCorrection && <p className="notice">Final score corrected. Player stats and the match log still show the events recorded live.</p>}
@@ -275,7 +281,8 @@ export function Review(props: MatchProps) {
           const p = matchPlayer(squad, game, id)
           return <div className="rating-row" key={id}>
             <Jersey design={squad} number={p.number} />
-            <strong>{p.name}<small>{game.manualResult ? 'Time not tracked' : played.has(id) ? `${timeText(seconds.get(id)!)} played` : 'Did not play'}</small></strong>
+            <strong>{p.name}<small>{!timeKnown(game, id) ? played.has(id) ? 'Played · Time not tracked' : 'Not recorded' :
+              played.has(id) ? `${timeText(seconds.get(id)!)} played` : 'Did not play'}</small></strong>
             <div className="row" role="group" aria-label={`Rate ${p.name}`}>
               {([1, 2, 3] as Rating[]).map(rating =>
                 <button key={rating} aria-pressed={game.ratings[id] === rating} onClick={() => edit(g => {
@@ -288,7 +295,18 @@ export function Review(props: MatchProps) {
         {!game.available.length && <p>No players were selected for this game.</p>}
       </section>
     </div>
-    {game.manualResult ? <div className="card pad"><p>This result was entered manually. No individual scores or minutes were recorded.</p></div> :
-      <EventLog {...props} />}
+    <div className="stack match-review">
+      {game.manualResult && <section className="card pad stack">
+        <h2>Entered after the game</h2>
+        <p>Only the stats and minutes you provide are counted. You can add more at any time.</p>
+        <button className="btn" onClick={props.editResult}><Pencil />Edit result &amp; stats</button>
+      </section>}
+      {Object.keys(totals).length > 0 && <section className="card">
+        <div className="card-title"><h2>Team totals</h2></div>
+        {reportKinds([game]).map(kind => totals[kind] !== undefined &&
+          <div className="split stat-row" key={kind}><span>{statLabel(kind)}</span><strong>{totals[kind]}</strong></div>)}
+      </section>}
+      {!game.manualResult && <EventLog {...props} />}
+    </div>
   </div>
 }
