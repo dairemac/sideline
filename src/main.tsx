@@ -6,5 +6,6 @@ import { App } from './App.tsx'
 import { browserRepository } from './browser.ts'
 import './style.css'
 import './match.css'
+import './home.css'
 
 createRoot(document.getElementById('root')!).render(<App repository={browserRepository()} />)

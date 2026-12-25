@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Maximize, Minimize, X } from 'lucide-react'
 import type { Edit, Game, Squad } from './model.ts'
 
 export type MatchProps = {
@@ -9,6 +9,46 @@ export type MatchProps = {
   game: Game
   edit: Edit<Game>
   at: number
+}
+
+export function ExpandButton({ open }: { open: () => void }) {
+  return <button className="btn small expand" onClick={open}><Maximize />Full screen</button>
+}
+
+export function FullScreen({ title, close, tools, children }: {
+  title: string; close: () => void; tools?: ReactNode; children: ReactNode
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = dialog.current!
+    const target = stage.current!
+    // The modal fills the viewport and keeps focus inside even without the Fullscreen API.
+    panel.showModal()
+    const changed = () => { if (document.fullscreenElement !== target) close() }
+    if (document.fullscreenEnabled && target.requestFullscreen && !document.fullscreenElement) {
+      target.addEventListener('fullscreenchange', changed)
+      target.requestFullscreen().catch(error => {
+        if (target.isConnected) console.warn('Full screen unavailable; filling the browser window instead.', error)
+      })
+    }
+    return () => {
+      target.removeEventListener('fullscreenchange', changed)
+      panel.close()
+    }
+  }, [])
+  return createPortal(
+    <dialog className="full-screen" ref={dialog} aria-label={title} onCancel={e => { e.preventDefault(); close() }}>
+      <div className="screen-stage" ref={stage}>
+        <div className="row screen-heading">
+          <h2>{title}</h2>
+          {tools}
+          <button className="btn" onClick={close}><Minimize />Exit full screen</button>
+        </div>
+        <div className="screen-content">{children}</div>
+      </div>
+    </dialog>, document.body,
+  )
 }
 
 export function Modal({ title, close, children, wide = false }: {
@@ -108,6 +148,7 @@ const palette: Record<Squad['kit'], [string, string, string]> = {
   Gold: ['#ffcf39', '#e6a500', '#102e61'],
   Black: ['#283642', '#101924', '#ffc440'],
   Purple: ['#7742c1', '#492387', '#fff'],
+  White: ['#ffffff', '#a9bdc5', '#17364a'],
 }
 
 export function Crest({ kit, away = false }: { kit: Squad['kit']; away?: boolean }) {
@@ -122,16 +163,42 @@ export function Crest({ kit, away = false }: { kit: Squad['kit']; away?: boolean
   </svg>
 }
 
-export function Jersey({ kit, number }: { kit: Squad['kit']; number: number }) {
+const shirt = 'M22 3Q32 10 42 3L53 8Q56 9 58 14L63 24L52 30L49 25V56Q32 59 15 56V25L12 30L1 24L7 11Q8 9 11 8Z'
+
+function Hoops({ direction, count, colour }: NonNullable<Squad['hoops']>) {
+  const clip = useId()
+  const vertical = direction === 'Vertical'
+  // Space equal-width bands inside the torso, leaving a base-colour gap at each edge.
+  const size = (vertical ? 30 : 46) / (2 * count + 1)
+  return <>
+    <defs><clipPath id={clip}><path d={shirt} /></clipPath></defs>
+    <g className="hoops" clipPath={`url(#${clip})`} fill={palette[colour][0]}>
+      {Array.from({ length: count }, (_, i) => {
+        const offset = (2 * i + 1) * size
+        return vertical ? <rect key={i} x={17 + offset} width={size} height="60" /> :
+          <rect key={i} y={10 + offset} width="64" height={size} />
+      })}
+    </g>
+  </>
+}
+
+export function Jersey({ design, number, keeper = false }: {
+  design: Pick<Squad, 'kit' | 'hoops'>; number: number | null; keeper?: boolean
+}) {
+  const kit = keeper ? (['Gold', 'Black', 'Sky blue'] as const)
+    .find(colour => colour !== design.kit && colour !== design.hoops?.colour)! : design.kit
+  const hoops = keeper ? null : design.hoops
   const [primary, dark, trim] = palette[kit]
+  const light = kit === 'Gold' || kit === 'Sky blue' || kit === 'White'
   return <svg aria-hidden="true" className="jersey" viewBox="0 0 64 60">
-    <path fill={primary} stroke={dark} strokeWidth="1.4" strokeLinejoin="round"
-      d="M22 3Q32 10 42 3L53 8Q56 9 58 14L63 24L52 30L49 25V56Q32 59 15 56V25L12 30L1 24L7 11Q8 9 11 8Z"/>
+    <path fill={primary} stroke={dark} strokeWidth="1.4" strokeLinejoin="round" d={shirt} />
+    {hoops && <Hoops {...hoops} />}
     <path fill={dark} d="M15 24V12L18 25V54L27 57L15 56Z M49 24V12L46 25V54L36 57L49 56Z M21 3Q32 5 43 3Q40 12 32 14Q24 12 21 3"/>
-    <path stroke={trim} strokeWidth="3.2" fill="none" d="M22 3Q32 19 42 3M2 22L13 28M51 28L62 22M9 11L21 6M43 6L55 11"/>
+    <path stroke={hoops ? palette[hoops.colour][0] : trim} strokeWidth="3.2" fill="none" d="M22 3Q32 19 42 3M2 22L13 28M51 28L62 22M9 11L21 6M43 6L55 11"/>
     <path stroke="#fff" strokeWidth=".9" opacity=".6" d="M9 14L21 9M43 9L55 14"/>
-    <text x="32" y="45" fontFamily="'Barlow Condensed', sans-serif" fontWeight="700" fontSize="31"
-      textAnchor="middle" fill={kit === 'Gold' || kit === 'Sky blue' ? '#102e48' : 'white'}>{number}</text>
+    {number !== null && <text x="32" y="45" fontFamily="'Barlow Condensed', sans-serif" fontWeight="700" fontSize={number > 99 ? 24 : 31}
+      paintOrder="stroke" stroke={hoops ? light ? primary : dark : 'none'} strokeWidth="4" strokeLinejoin="round"
+      textAnchor="middle" fill={light ? '#102e48' : 'white'}>{number}</text>}
   </svg>
 }
 
@@ -142,11 +209,6 @@ export function PitchIcon() {
     <path d="M12 4v16M2 9h3v6H2m20-6h-3v6h3" />
     <circle cx="12" cy="12" r="3" />
   </svg>
-}
-
-export function shortName(name: string) {
-  const words = name.split(/\s+/)
-  return words.length > 1 ? `${words[0][0]}. ${words.slice(1).join(' ')}` : name
 }
 
 export function dateLabel(date: string, year = false) {

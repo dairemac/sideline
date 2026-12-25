@@ -20,8 +20,8 @@ export function demoWorkspace(today = new Date()): Workspace {
   ]
   const team = squad.teams[0]
   team.coachId = squad.coaches[0].id
-  squad.players = examplePlayers.map(([name, position], i) => ({
-    id: newId(), name, number: i + 1, position, teamId: team.id, archived: false,
+  squad.players = examplePlayers.map(([name, position]) => ({
+    id: newId(), name, number: null, position, teamId: team.id, archived: false,
   }))
   function fixture(opponent: string, offset: number) {
     const date = new Date(today)
@@ -37,7 +37,7 @@ export function demoWorkspace(today = new Date()): Workspace {
     return game
   }
   function complete(game: Game, win: boolean) {
-    start(game, 0)
+    start(game, 0, squad)
     const scorers = [9, 7, null, 10, null, 8, null, 11, 10, null, 7]
     function applySubs(at: number) {
       for (const sub of game.plan.filter(p => p.at <= at)) {
@@ -55,7 +55,7 @@ export function demoWorkspace(today = new Date()): Workspace {
     }
     applySubs(1800)
     setClock(game, 1800)
-    finish(game, 0)
+    finish(game, 0, squad)
     game.available.forEach((id, i) => { game.ratings[id] = (i + Number(win)) % 3 === 0 ? 3 : i % 4 ? 2 : 1 })
     return game
   }

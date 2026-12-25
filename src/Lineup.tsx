@@ -1,16 +1,17 @@
 import { useRef, useState } from 'react'
-import type { PointerEvent as ReactPointer } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointer } from 'react'
 import {
-  ArrowLeftRight, ArrowRight, Check, ChevronDown, Clock3, Eraser, GripVertical, Hand,
-  ListChecks, Plus, Shuffle, UserRoundPlus, WandSparkles, X,
+  ArrowLeftRight, ArrowRight, Check, ChevronDown, Clock3, Copy, Eraser, GripVertical, Hand,
+  Plus, Shuffle, UserRoundPlus, WandSparkles, X,
 } from 'lucide-react'
-import { autoPick, changePlayer, layouts, matchState, setAvailable, slots, timeText } from './match.ts'
-import { eligible, playerById, teamName } from './model.ts'
+import { autoPick, changePlayer, copyLineup, layouts, lineupSources, matchState, setAvailable, slots, timeText } from './match.ts'
+import { eligible, matchPlayer, matchPool, rosterLabel, teamName } from './model.ts'
+import type { Game } from './model.ts'
 import { forecast } from './rotations.ts'
-import { Actions, Confirm, Jersey, Modal, shortName } from './ui.tsx'
+import { Actions, Confirm, dateLabel, ExpandButton, FullScreen, Jersey, Modal } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
 
-function FieldLines() {
+export function FieldLines() {
   return <svg className="field-lines" aria-hidden="true" viewBox="0 0 800 600" preserveAspectRatio="none">
     <g stroke="currentColor" strokeWidth="1.5" fill="none">
       <rect x="27" y="22" width="746" height="556" />
@@ -34,12 +35,12 @@ type AvailabilityProps = MatchProps & { close: () => void }
 export function Availability({ squad, game, edit, at, close }: AvailabilityProps) {
   const [ids, set] = useState(game.available)
   const locked = game.status === 'live' ? matchState(game, at).played : new Set<string>()
-  const players = squad.players.filter(p => !p.archived || game.available.includes(p.id))
+  const players = matchPool(squad, game)
   const removed = game.plan.filter(p => !ids.includes(p.off) || !ids.includes(p.on)).length
-  return <Modal title="Match squad" close={close}>
+  return <Modal title="Player availability" close={close}>
     <form className="stack" onSubmit={e => {
       e.preventDefault()
-      edit(g => setAvailable(g, ids))
+      edit(g => setAvailable(g, ids, squad))
       close()
     }}>
       <p>Tick everyone available for this game. {game.status === 'live' && 'Players who have played stay on the record.'}</p>
@@ -55,11 +56,58 @@ export function Availability({ squad, game, edit, at, close }: AvailabilityProps
       <div className="choice-list">{players.map(p => <label className="check" key={p.id}>
         <input type="checkbox" checked={ids.includes(p.id)} disabled={locked.has(p.id)}
           onChange={e => set(e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))} />
-        #{p.number} {p.name}
-        <small>{squad.teams.length > 1 ? teamName(squad, p.teamId) : p.position}</small>
+        {rosterLabel(squad, p)}
+        <small>{!('teamId' in p) ? 'This game only' : squad.teams.length > 1 ? teamName(squad, p.teamId) : p.position}</small>
       </label>)}</div>
       {!!removed && <p className="notice warning">This removes {removed} planned changes involving unavailable players.</p>}
       <Actions close={close} label="Save availability" />
+    </form>
+  </Modal>
+}
+
+function CopyLineup({ game, squad, sources, edit, close }: MatchProps & { sources: Game[]; close: () => void }) {
+  const [sourceId, choose] = useState(sources[0].id)
+  const source = sources.find(g => g.id === sourceId)!
+  const picks = copyLineup(game, source)
+  const places = slots(picks.formation)
+  const roles = [...new Set(places.map(p => p.position))]
+  const count = picks.starting.filter(Boolean).length
+  const name = (id: string) => {
+    const player = matchPlayer(squad, source, id)
+    return 'teamId' in player ? player.name : `${player.name} (guest)`
+  }
+  const omitted = source.starting.filter(id => id !== null).filter(id => !picks.starting.includes(id))
+  const unavailable = omitted.filter(id => !game.available.includes(id))
+  const benched = omitted.filter(id => game.available.includes(id))
+  const conflicts = forecast({ ...game, ...picks }, 0).invalid.size
+  return <Modal title="Copy line-up" close={close}>
+    <form className="stack" onSubmit={e => {
+      e.preventDefault()
+      edit(g => Object.assign(g, picks))
+      close()
+    }}>
+      <label>Copy from<select value={sourceId} onChange={e => choose(e.target.value)}>
+        {sources.map((g, i) => <option key={g.id} value={g.id}>
+          {g.status === 'finished' ? i === 0 ? 'Last game · ' : '' : g.status === 'live' ? 'Live · ' : 'Fixture · '}
+          {g.opponent} · {dateLabel(g.date, true)} {g.date.slice(11)}
+        </option>)}
+      </select></label>
+      <div className="copy-preview" aria-live="polite">
+        <p>{source.sport} · {source.rules.size}-a-side vs {source.opponent}</p>
+        {game.rules.size !== source.rules.size && <p>Fitted to this game’s {game.rules.size}-a-side formation.</p>}
+        <strong>{count}/{game.rules.size} starters · {picks.formation.join('-')}</strong>
+        {roles.map(role => <div key={role}>
+          <small>{role}</small>
+          <span>{picks.starting.flatMap((id, i) => places[i].position === role ? [id ? name(id) : 'Open'] : []).join(', ')}</span>
+        </div>)}
+        {!!unavailable.length && <p>Not available for this game: {unavailable.map(name).join(', ')}.</p>}
+        {!!benched.length && <p>On the bench for this format: {benched.map(name).join(', ')}.</p>}
+      </div>
+      {!count ? <p className="notice warning">No starters are available. Choose another game or update availability in Manage.</p> : <>
+        <p>{game.starting.some(Boolean) && 'This replaces the current starters. '}Availability and planned substitutions stay unchanged.</p>
+        {!!conflicts && <p className="notice warning">Review the sub plan afterwards. Some changes won’t fit this line-up.</p>}
+      </>}
+      <Actions close={close} label="Use line-up" disabled={!count} />
     </form>
   </Modal>
 }
@@ -93,7 +141,8 @@ function usePicking(pick: (key: string) => void, swap: (from: string, to: string
         const { clientX: x, clientY: y } = event
         if (Math.hypot(origin.current.x - x, origin.current.y - y) < 6 && !drag) return
         ignoreClick.current = true
-        if (y < 50 || y > innerHeight - 50) window.scrollBy(0, y < 50 ? -14 : 14)
+        if ((y < 50 || y > innerHeight - 50) && !event.currentTarget.closest('dialog'))
+          window.scrollBy(0, y < 50 ? -14 : 14)
         setDrag({ from: key, target: destination(event), x, y })
       },
       onPointerUp: (event: ReactPointer) => {
@@ -109,27 +158,28 @@ function usePicking(pick: (key: string) => void, swap: (from: string, to: string
   return { handlers, drag }
 }
 
-export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () => void }) {
-  const { game, squad, at, edit, plan, addPlayers } = props
+export function Lineup(props: MatchProps & { plan: () => void; addPlayer: () => void }) {
+  const { game, squad, at, edit, plan, addPlayer } = props
   const live = game.status === 'live'
   const finished = game.status === 'finished'
   const { lineup, seconds } = matchState(game, at)
   const [tab, setTab] = useState('Bench')
   const [selected, select] = useState('')
-  const [dialog, show] = useState<'clear' | 'auto' | 'manage' | null>(null)
+  const [display, expand] = useState<'pitch' | 'bench' | null>(null)
+  const [dialog, show] = useState<'clear' | 'auto' | 'manage' | 'copy' | null>(null)
   const pitch = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const starters = lineup.filter(id => id !== null)
   const bench = game.available.filter(id => !starters.includes(id))
-  const out = squad.players.filter(p => !p.archived && !game.available.includes(p.id)).map(p => p.id)
+  const out = matchPool(squad, game).filter(p => !game.available.includes(p.id)).map(p => p.id)
+  const sources = lineupSources(squad, game)
   const tabs = [
     { name: 'Bench', ids: bench }, { name: 'Playing', ids: starters }, { name: 'Out', ids: out },
   ]
-  const players = tabs.find(t => t.name === tab)!.ids.map(id => playerById(squad, id))
+  const players = tabs.find(t => t.name === tab)!.ids.map(id => matchPlayer(squad, game, id))
   const isSlot = (key: string) => /^\d+$/.test(key)
   const getId = (key: string) => isSlot(key) ? lineup[Number(key)] : key
   const close = () => show(null)
-  const keeperKit = squad.kit === 'Gold' ? 'Black' : 'Gold'
   const { changes, invalid } = forecast(game, at)
   const next = changes[0]
   const nextCount = changes.filter(p => p.at === next.at).length
@@ -152,7 +202,8 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
     if (selected) return swap(selected, key)
     select(key)
     if (isSlot(key)) setTab('Bench')
-    if (window.innerWidth < 800) {
+    if (display && isSlot(key) && !getId(key)) expand('bench')
+    if (!display && window.innerWidth < 800) {
       if (!isSlot(key)) pitch.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
       else if (!getId(key)) list.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     }
@@ -161,9 +212,30 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
   const { drag, handlers } = usePicking(pick, swap)
   const active = drag?.from ?? selected
   const focusId = getId(active)
-  const selectedPlayer = focusId ? playerById(squad, focusId) : null
+  const selectedPlayer = focusId ? matchPlayer(squad, game, focusId) : null
   const auto = () => { edit(g => { g.starting = autoPick(g, squad) }); select('') }
   const flag = (key: string) => `${active === key ? ' picked' : ''}${drag?.target === key ? ' drop' : ''}`
+
+  const field = <div className={`pitch rows-${game.formation.length + 1}`} ref={pitch}>
+    <FieldLines />
+    {slots(game.formation).map(({ x, y, position }, index) => {
+      const key = String(index)
+      const id = lineup[index]
+      const player = id ? matchPlayer(squad, game, id) : null
+      const label = player ? `#${player.number} ${player.name}, ${position}` : `Empty ${position} ${index + 1}`
+      const spot: CSSProperties & { '--x': string; '--y': string } = { '--x': `${x}%`, '--y': `${y}%` }
+      return <button key={key} className={`slot${flag(key)}`} style={spot}
+        disabled={finished} aria-label={label} title={label} aria-pressed={active === key}
+        {...(!finished && handlers(key))}>
+        {player ? <><Jersey design={squad} keeper={index === 0} number={player.number} />
+          <span>{player.name}</span></> :
+          <><b><Plus /></b><span>{position}</span></>}
+      </button>
+    })}
+  </div>
+  const ghost = drag && selectedPlayer && <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
+    <Jersey design={squad} keeper={active === '0'} number={selectedPlayer.number} />
+  </div>
 
   return <div className="match-layout lineup">
     <section className="card field-card">
@@ -180,37 +252,51 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
           </div>
           <button className="btn small" disabled={!game.available.length}
             onClick={() => starters.length ? show('auto') : auto()}><WandSparkles />Auto-pick</button>
+          <button className="btn small" aria-label="Copy line-up" disabled={!sources.length}
+            title={sources.length ? 'Copy a starting line-up' : 'No other line-ups for this team yet'}
+            onClick={() => { select(''); show('copy') }}><Copy /><span>Copy<span className="copy-detail"> line-up</span></span></button>
           <button className="icon" title="Clear line-up" aria-label="Clear line-up"
             disabled={!starters.length} onClick={() => show('clear')}><Eraser /></button>
         </div>}
         {(live || finished) && <strong className="clock">{timeText(at)}</strong>}
+        <ExpandButton open={() => expand(selected && !isSlot(selected) ? 'bench' : 'pitch')} />
       </div>
-      <div className={`pitch rows-${game.formation.length + 1}`} ref={pitch}>
-        <FieldLines />
-        {slots(game.formation).map(({ column, length, row, position }, index) => {
-          const key = String(index)
-          const id = lineup[index]
-          const player = id ? playerById(squad, id) : null
-          const x = 50 + (column - (length - 1) / 2) * (length === 2 ? 34 : 84 / length)
-          const y = 89 - 77 * row / game.formation.length
-          const label = player ? `#${player.number} ${player.name}, ${position}` : `Empty ${position} ${index + 1}`
-          return <button key={key} className={`slot${flag(key)}`} style={{ left: `${x}%`, top: `${y}%` }}
-            disabled={finished} aria-label={label} title={label} aria-pressed={active === key}
-            {...(!finished && handlers(key))}>
-            {player ? <><Jersey kit={index === 0 ? keeperKit : squad.kit} number={player.number} />
-              <span>{shortName(player.name)}</span></> :
-              <><b><Plus /></b><span>{position}</span></>}
+      {display ? <FullScreen title={`${teamName(squad, game.teamId)} vs ${game.opponent}`} close={() => expand(null)}
+        tools={<>
+          {live && <strong className="clock">{timeText(at)}</strong>}
+          <button className="btn" aria-pressed={display === 'bench'} onClick={() => expand(display === 'bench' ? 'pitch' : 'bench')}>
+            Bench {bench.length}
           </button>
-        })}
-      </div>
+        </>}>
+        <div className="expanded-lineup">
+          {field}
+          {display === 'bench' && <div className={`row bench-strip${flag('bench')}`} data-pick="bench">
+            {selectedPlayer && isSlot(selected) &&
+              <button className="btn" onClick={() => swap(selected, 'bench')}>To bench</button>}
+            {!bench.length && <p>No substitutes on the bench</p>}
+            {bench.map(id => {
+              const player = matchPlayer(squad, game, id)
+              return <button key={id} className={`btn${flag(id)}`} disabled={finished} aria-pressed={active === id}
+                {...(!finished && handlers(id))}>
+                {!finished && <GripVertical className="grip" />}
+                <Jersey design={squad} number={player.number} /><span>{player.name}</span>
+              </button>
+            })}
+          </div>}
+          {ghost}
+        </div>
+      </FullScreen> : field}
     </section>
     <aside className="side-stack">
       <section ref={list} className={`card squad-panel${flag('bench')}`} data-pick="bench">
         <div className="card-title">
-          <h2>Match squad<span className="count">{game.available.length}</span></h2>
-          {!finished && <button className="link" onClick={() => { select(''); show('manage') }}>
-            <ListChecks />Manage
-          </button>}
+          <h2>Players<span className="count">{game.available.length}</span></h2>
+          {!finished && <div className="row">
+            <button className="link" onClick={() => { select(''); show('manage') }}>Manage</button>
+            <button className="btn small" onClick={() => { select(''); setTab('Bench'); addPlayer() }}>
+              <UserRoundPlus />Add player
+            </button>
+          </div>}
         </div>
         <div className="segments">
           {tabs.map(t => <button key={t.name} aria-pressed={tab === t.name}
@@ -224,8 +310,8 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
             return <button key={p.id} className={`sub-row${flag(key)}`} disabled={finished}
               {...(selectable ? handlers(key) : { onClick: () => show('manage') })}>
               {selectable && <GripVertical className="grip" />}
-              <Jersey kit={slot === 0 ? keeperKit : squad.kit} number={p.number} />
-              <span><strong>{p.name}</strong><small>{p.position}</small></span>
+              <Jersey design={squad} keeper={slot === 0} number={p.number} />
+              <span><strong>{p.name}</strong><small>{p.position}{!('teamId' in p) && ' · Guest'}</small></span>
               {live || finished ? <b className="clock">{timeText(seconds.get(p.id) ?? 0)}</b> :
                 tab === 'Out' ? <UserRoundPlus /> : active === key ? <Check /> : <ArrowLeftRight />}
             </button>
@@ -233,8 +319,8 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
           {!players.length && <div className="empty compact">
             <p>{!game.available.length ? 'Nobody available yet' : tab === 'Bench' ? 'No substitutes on the bench' :
               tab === 'Playing' ? 'No players picked yet' : 'Everyone is available'}</p>
-            {!finished && !game.available.length &&
-              <button className="btn small" onClick={squad.players.some(p => !p.archived) ? () => show('manage') : addPlayers}>
+            {!finished && !game.available.length && !!out.length &&
+              <button className="btn small" onClick={() => show('manage')}>
                 <UserRoundPlus />Choose players
               </button>}
           </div>}
@@ -257,9 +343,8 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayers: () =>
         <ArrowRight />
       </button>}
     </aside>
-    {drag && selectedPlayer && <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
-      <Jersey kit={squad.kit} number={selectedPlayer.number} />
-    </div>}
+    {!display && ghost}
+    {dialog === 'copy' && <CopyLineup {...props} sources={sources} close={close} />}
     {dialog === 'manage' && <Availability {...props} close={close} />}
     {dialog === 'auto' && <Confirm title="Auto-pick the team?" close={close} label="Auto-pick" confirm={auto}>
       <p>Use preferred positions, giving priority to players with fewer starts in this sport. Check any planned changes afterwards.</p>

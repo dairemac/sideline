@@ -1,5 +1,5 @@
 import { addStat, elapsed, emptyScore, matchState } from './match.ts'
-import type { Game, Player, Score, Team } from './model.ts'
+import type { CustomEntry, CustomStat, Game, Player, Score, Team } from './model.ts'
 
 export interface PlayerStats extends Score {
   appearances: number
@@ -37,6 +37,34 @@ export function playerStats(games: Game[], now: number) {
 
 export function average(ratings: number[]) {
   return ratings.length ? ratings.reduce((sum, n) => sum + n, 0) / ratings.length : null
+}
+
+export function validStatValue({ values }: CustomStat, value: CustomEntry['value']) {
+  switch (values.type) {
+    case 'count': return value === 1
+    case 'choice': return typeof value === 'string' && values.choices.includes(value)
+    case 'number': return typeof value === 'number' && Number.isSafeInteger(value) && value >= values.min && value <= values.max
+  }
+}
+
+export function validEntry(stat: CustomStat, entry: CustomEntry, lineup: Game['starting']) {
+  return stat.id === entry.statId && validStatValue(stat, entry.value)
+    && (stat.perPlayer ? entry.playerId !== null && lineup.includes(entry.playerId) : entry.playerId === null)
+}
+
+export function customTotals(games: Game[], playerId?: string) {
+  const totals = new Map<string, { count: number; sum: number; choices: Map<string, number> }>()
+  for (const game of games) {
+    for (const event of game.events) {
+      if (event.type !== 'custom' || (playerId !== undefined && playerId !== event.playerId)) continue
+      const row = totals.get(event.statId) ?? { count: 0, sum: 0, choices: new Map<string, number>() }
+      row.count++
+      if (typeof event.value === 'number') row.sum += event.value
+      else row.choices.set(event.value, (row.choices.get(event.value) ?? 0) + 1)
+      totals.set(event.statId, row)
+    }
+  }
+  return totals
 }
 
 export function balance(players: Player[], teams: Team[], games: Game[]) {

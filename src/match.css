@@ -31,9 +31,10 @@
   --title-height: 66px;
   --shirt: clamp(53px, 6.7svh, 66px);
 }
-.field-card { overflow: hidden; }
+.field-card { overflow: hidden; container: field / inline-size; min-height: calc(var(--pitch-height) + var(--title-height) + 2px); }
 .field-card .card-title, .squad-panel .card-title { height: var(--title-height); min-height: var(--title-height); }
 .field-card .card-title { padding-right: 14px; }
+.field-card .card-title h2 { margin-right: auto; }
 .field-card .count { color: var(--green); background: var(--mint); }
 .formation { position: relative; }
 .formation select {
@@ -49,13 +50,18 @@
 }
 .formation .lucide { pointer-events: none; width: 15px; position: absolute; right: 9px; top: 9px; }
 .pitch-tools .btn { color: var(--green); }
+.copy-preview { border-radius: 12px; background: var(--paper); padding: 14px; font-size: 13px; }
+.copy-preview strong { color: var(--green); display: block; margin: 2px 0 10px; }
+.copy-preview div { display: grid; grid-template-columns: 88px 1fr; gap: 6px; padding-block: 5px; }
+.copy-preview div + div { border-top: 1px solid var(--line); }
+.copy-preview div ~ p { margin-top: 8px; color: #88450b; }
 .pitch {
   position: relative;
   isolation: isolate;
   height: var(--pitch-height);
   background:
     radial-gradient(ellipse at center, #55b26b38, transparent 74%),
-    repeating-linear-gradient(0deg, #ffffff08 0 7.143%, #012e1b0c 7.143% 14.286%),
+    repeating-linear-gradient(var(--stripes, 0deg), #ffffff08 0 7.143%, #012e1b0c 7.143% 14.286%),
     linear-gradient(122deg, #248051, #18834c 52%, #18784b);
   box-shadow: inset 0 0 48px #053b243d;
   user-select: none;
@@ -73,6 +79,8 @@
 .rows-6 { --shirt: clamp(46px, 5.8svh, 60px); }
 .slot {
   position: absolute;
+  left: var(--x);
+  top: var(--y);
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
@@ -136,6 +144,8 @@
   height: calc(var(--pitch-height) + var(--title-height) + 2px);
 }
 .squad-panel { min-height: 0; display: flex; flex-direction: column; flex: 1; overflow: hidden; }
+.squad-panel .card-title { gap: 6px; }
+.squad-panel .btn.small { padding-inline: 9px; color: var(--green); }
 .squad-panel.drop { outline: 2px solid var(--green); }
 .segments {
   margin: 0 19px;
@@ -426,6 +436,8 @@
   .match-tabs > button .count { display: inline-flex; }
   .pitch-tools .icon { width: 31px; }
   .field-card .count { display: none; }
+  .tracker-tools { gap: 6px; }
+  .tracker-tools .btn { flex-direction: column; gap: 3px; padding: 7px 3px; font-size: 12px; }
   .rating-row .row { gap: 4px; }
 }
 @media (max-width: 374px) {
@@ -438,3 +450,62 @@
   .field-card h2 { font-size: 14px; }
   .plan-tools .btn svg, .rating-row .jersey { display: none; }
 }
+
+@container field (max-width: 740px) {
+  .field-card .card-title:has(.pitch-tools) { flex-wrap: wrap; height: auto; gap: 8px; padding: 10px 12px; }
+  .pitch-tools { order: 1; width: 100%; }
+  .pitch-tools .btn, .formation { flex: 1; }
+  .field-card .btn.expand { font-size: 12px; padding: 0 9px; gap: 5px; }
+}
+@container field (max-width: 325px) {
+  .copy-detail { display: none; }
+}
+@container field (min-width: 344px) {
+  .field-card .count { display: inline-flex; }
+}
+.expanded-lineup { display: flex; height: 100%; flex-direction: column; }
+.expanded-lineup .pitch { flex: 1; min-height: 0; overflow: hidden; container: pitch / size; }
+.expanded-lineup .slot {
+  --label: clamp(11px, min(3.5cqw, 2.4cqh), 23px);
+  --gap: 18cqh;
+  --shirt: min(19cqw, var(--gap) - 2.2 * var(--label) - 7px, 128px);
+  width: 27%;
+  max-width: none;
+  min-width: 0;
+  gap: 2px;
+}
+.expanded-lineup .rows-6 .slot { --gap: 15cqh; }
+.expanded-lineup .slot span {
+  font-size: var(--label);
+  white-space: normal;
+  line-height: 1.1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  padding: 2px 5px;
+}
+/* Play across a wide screen, keeping numbers and names upright. */
+@container pitch (min-aspect-ratio: 1/1) {
+  .expanded-lineup .field-lines {
+    inset: 50% auto auto 50%;
+    width: 100cqh;
+    height: 100cqw;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+  .expanded-lineup .slot {
+    --label: clamp(11px, min(1.75cqw, 4.4cqh), 23px);
+    --shirt: min(12cqw, 27cqh - 2.2 * var(--label) - 7px, 128px);
+    left: calc(100% - var(--y));
+    top: var(--x);
+    width: 14.8%;
+  }
+}
+@media (orientation: landscape) {
+  .expanded-lineup .pitch { --stripes: 90deg; }
+}
+.bench-strip { padding: 8px 12px; overflow-x: auto; flex-shrink: 0; }
+.bench-strip .btn { gap: 6px; padding: 4px 12px; min-height: 46px; max-width: 225px; text-align: left; }
+.bench-strip .btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bench-strip .jersey { width: 32px; }
+.bench-strip .grip { touch-action: none; color: var(--muted); }
+.bench-strip .picked, .bench-strip .drop { background: var(--lime); border-color: var(--green); }

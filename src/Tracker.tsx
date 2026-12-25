@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import {
   ArrowLeftRight, Check, FastForward, LockKeyhole, MessageSquarePlus, Pause,
-  Pencil, Play, Radio, Timer, Undo2,
+  Pencil, Play, Radio, Timer, Undo2, UserRoundPlus,
 } from 'lucide-react'
+import { CustomSummary } from './CustomStats.tsx'
 import {
-  duration, elapsed, emptyScore, matchState, move, pause, periodEnd, result,
+  duration, elapsed, matchState, move, pause, periodEnd, result,
   scoreboard, scoreText, setClock, start, statNames, statTypes, timeText, total, undo,
 } from './match.ts'
-import { newId, playerById, teamName } from './model.ts'
-import type { Game, Kind, MatchEvent, Rating, Score, Squad } from './model.ts'
+import { matchPlayer, newId, teamName } from './model.ts'
+import type { CustomEntry, CustomStat, Game, Kind, MatchEvent, Rating, Squad } from './model.ts'
 import { ChangeEditor, ChangeList } from './Plan.tsx'
+import { customTotals, validEntry } from './stats.ts'
 import { Actions, Empty, Jersey, Modal, TimeFields } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
 
@@ -44,20 +46,24 @@ function EditTime({ game, at, edit, close }: MatchProps & { close: () => void })
   </Modal>
 }
 
-export function ClockControl({ game, edit, at }: Pick<MatchProps, 'game' | 'edit' | 'at'>) {
+export function ClockControl({ game, edit, at, squad }: MatchProps) {
   const end = at >= periodEnd(game)
   const running = game.clock.since !== null && !end
   if (at >= duration(game)) return <span className="pill">Full time</span>
-  return <button className="btn primary" onClick={() => edit(g => (running ? pause : start)(g, Date.now()))}>
+  return <button className="btn primary" onClick={() => edit(g => running ? pause(g, Date.now()) : start(g, Date.now(), squad))}>
     {running ? <><Pause />Pause</> : end ? <><FastForward />Next period</> : <><Play />Resume</>}
   </button>
 }
 
-function logText(squad: Squad, event: MatchEvent, lineup: Game['starting']) {
-  const name = (id: string) => playerById(squad, id).name
+function logText(squad: Squad, game: Game, event: MatchEvent, lineup: Game['starting']) {
+  const name = (id: string) => matchPlayer(squad, game, id).name
   switch (event.type) {
     case 'note': return event.text
     case 'stat': return `${statNames[event.kind]} · ${event.playerId ? name(event.playerId) : event.side === 'us' ? 'Our team' : 'Opposition'}`
+    case 'custom': {
+      const stat = squad.customStats.find(s => s.id === event.statId)!
+      return `${stat.name}${stat.values.type === 'count' ? '' : `: ${event.value}`} · ${event.playerId ? name(event.playerId) : 'Our team'}`
+    }
     case 'change': {
       const { off, on } = event
       if (on && off && lineup.includes(on)) return `Position swap · ${name(off)} & ${name(on)}`
@@ -70,7 +76,7 @@ function logText(squad: Squad, event: MatchEvent, lineup: Game['starting']) {
 function EventLog({ game, squad, edit }: MatchProps) {
   const lineup = [...game.starting]
   const events = game.events.map(event => {
-    const text = logText(squad, event, lineup)
+    const text = logText(squad, game, event, lineup)
     if (event.type === 'change') move(lineup, event.slot, event.on)
     return { ...event, text }
   })
@@ -88,6 +94,15 @@ function EventLog({ game, squad, edit }: MatchProps) {
         </div>)}
       </div>}
   </section>
+}
+
+function PlayerButtons({ squad, game, lineup, pick }: {
+  squad: Squad; game: Game; lineup: Game['starting']; pick: (id: string) => void
+}) {
+  return <div className="player-grid">{lineup.filter(id => id !== null).map(id => {
+    const p = matchPlayer(squad, game, id)
+    return <button className="btn" key={id} onClick={() => pick(id)}><b>{p.number}</b> {p.name}</button>
+  })}</div>
 }
 
 function Scoring({ game, edit, at, squad }: MatchProps) {
@@ -115,19 +130,73 @@ function Scoring({ game, edit, at, squad }: MatchProps) {
     {pending && <Modal title={`${statNames[pending.kind]} at ${timeText(pending.time)}`} close={() => set(null)}>
       <div className="stack">
         <button className="btn primary" onClick={() => record('us', pending.kind, pending.time, null)}>Record without a player</button>
-        <div className="player-grid">{lineup.filter(id => id !== null).map(id => {
-          const p = playerById(squad, id)
-          return <button className="btn" key={id} onClick={() => record('us', pending.kind, pending.time, id)}>
-            <b>{p.number}</b> {p.name}
-          </button>
-        })}</div>
+        <PlayerButtons squad={squad} game={game} lineup={lineup} pick={id => record('us', pending.kind, pending.time, id)} />
       </div>
     </Modal>}
   </>
 }
 
-export function Tracker(props: MatchProps) {
-  const { game, at, edit } = props
+type PendingStat = { stat: CustomStat; at: number; playerId: string | null }
+
+function CustomTracking({ game, squad, edit, lineup }: MatchProps & { lineup: Game['starting'] }) {
+  const [pending, set] = useState<PendingStat | null>(null)
+  const [error, fail] = useState('')
+  const active = squad.customStats.filter(stat => !stat.archived)
+  const totals = customTotals([game])
+  const close = () => { set(null); fail('') }
+  function record({ stat, at, playerId }: PendingStat, value: CustomEntry['value']) {
+    const entry: CustomEntry = { type: 'custom', id: newId(), statId: stat.id, at, playerId, value }
+    if (!validEntry(stat, entry, lineup)) return fail('Check the selected player and value.')
+    edit(g => g.events.push(entry))
+    close()
+  }
+  function choose(next: PendingStat) {
+    if (next.stat.values.type === 'count' && (!next.stat.perPlayer || next.playerId)) record(next, 1)
+    else set(next)
+  }
+  return <section className="card pad stack">
+    <div className="split">
+      <h2>Custom stats</h2>
+      <a className="link" href="#custom-stats">{active.length ? 'Manage stats' : 'Set up stats'}</a>
+    </div>
+    {!!active.length && <div className="custom-buttons">
+      {active.map(stat => <button key={stat.id} className="btn" aria-label={`Record ${stat.name}`}
+        disabled={stat.perPlayer && !lineup.some(Boolean)}
+        onClick={() => choose({ stat, at: elapsed(game, Date.now()), playerId: null })}>
+        <span>{stat.name}<small>{stat.perPlayer ? 'Player' : 'Team only'}</small></span>
+        <span className="count">{totals.get(stat.id)?.count ?? 0}</span>
+      </button>)}
+    </div>}
+    {!lineup.some(Boolean) && active.some(stat => stat.perPlayer) && <p>Put players on the pitch to record player stats.</p>}
+    {pending && <Modal title={`${pending.stat.name} at ${timeText(pending.at)}`} close={close}>
+      <div className="stack">
+        {pending.stat.perPlayer && !pending.playerId ?
+          <PlayerButtons squad={squad} game={game} lineup={lineup} pick={id => choose({ ...pending, playerId: id })} /> : <>
+            {pending.playerId && <button className="link" onClick={() => set({ ...pending, playerId: null })}>
+              {matchPlayer(squad, game, pending.playerId).name} <Pencil />
+            </button>}
+            {pending.stat.values.type === 'choice' && <div className="player-grid">
+              {pending.stat.values.choices.map(value => <button key={value} className="btn"
+                onClick={() => record(pending, value)}>{value}</button>)}
+            </div>}
+            {pending.stat.values.type === 'number' && <form className="stack" onSubmit={e => {
+              e.preventDefault()
+              record(pending, Number(new FormData(e.currentTarget).get('value')))
+            }}>
+              <label>Value ({pending.stat.values.min} to {pending.stat.values.max})
+                <input type="number" name="value" required min={pending.stat.values.min} max={pending.stat.values.max} />
+              </label>
+              <Actions close={close} label="Record stat" />
+            </form>}
+          </>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </Modal>}
+  </section>
+}
+
+export function Tracker(props: MatchProps & { addPlayer: () => void }) {
+  const { game, at, edit, addPlayer } = props
   const [dialog, show] = useState<'clock' | 'note' | 'sub' | null>(null)
   const { lineup } = matchState(game, at)
   const players = lineup.filter(Boolean).length
@@ -136,6 +205,7 @@ export function Tracker(props: MatchProps) {
     <Empty title="Ready for throw-in" icon={<Radio />}>
       <p>Start the game to track {game.rules.scoring && 'scores, '}playing time and substitutions. The clock stops at each break.</p>
       <p>{players} starters · {game.available.length - players} subs · {game.plan.length} changes planned</p>
+      <button className="btn" onClick={addPlayer}><UserRoundPlus />Add player</button>
     </Empty>
   </section>
   return <div className="match-layout">
@@ -158,9 +228,11 @@ export function Tracker(props: MatchProps) {
         <button className="btn" onClick={() => show('sub')} disabled={!players || players === game.available.length}>
           <ArrowLeftRight />Make a sub
         </button>
+        <button className="btn" onClick={addPlayer}><UserRoundPlus />Add player</button>
         <button className="btn" onClick={() => show('note')}><MessageSquarePlus />Add note</button>
       </div>
       <Scoring {...props} />
+      <CustomTracking {...props} lineup={lineup} />
     </div>
     <EventLog {...props} />
     {dialog === 'clock' && <EditTime {...props} close={close} />}
@@ -192,15 +264,17 @@ export function Review(props: MatchProps) {
   return <div className="match-layout">
     <div className="stack">
       <section className="card"><ScoreDisplay {...props} /></section>
+      {game.scoreCorrection && <p className="notice">Final score corrected. Player stats and the match log still show the events recorded live.</p>}
+      <CustomSummary squad={squad} games={[game]} />
       <section className="card rating-card">
         <div className="card-title">
           <h2>Player ratings</h2><span className="pill"><LockKeyhole />Private</span>
         </div>
         <p>Rate each performance from 1 to 3, with 3 the best. Tap again to clear a rating.</p>
         {game.available.map(id => {
-          const p = playerById(squad, id)
+          const p = matchPlayer(squad, game, id)
           return <div className="rating-row" key={id}>
-            <Jersey kit={squad.kit} number={p.number} />
+            <Jersey design={squad} number={p.number} />
             <strong>{p.name}<small>{game.manualResult ? 'Time not tracked' : played.has(id) ? `${timeText(seconds.get(id)!)} played` : 'Did not play'}</small></strong>
             <div className="row" role="group" aria-label={`Rate ${p.name}`}>
               {([1, 2, 3] as Rating[]).map(rating =>
@@ -217,29 +291,4 @@ export function Review(props: MatchProps) {
     {game.manualResult ? <div className="card pad"><p>This result was entered manually. No individual scores or minutes were recorded.</p></div> :
       <EventLog {...props} />}
   </div>
-}
-
-export function ResultForm({ game, squad, save, close }: {
-  game: Game; squad: Squad; save: (result: { us: Score; them: Score }) => void; close: () => void
-}) {
-  return <Modal title="Enter result" close={close}>
-    <form className="stack" onSubmit={e => {
-      e.preventDefault()
-      const data = new FormData(e.currentTarget)
-      const score = (side: string) => ({
-        ...emptyScore(), goal: Number(data.get(`${side}-goal`)), point: Number(data.get(`${side}-point`)),
-      })
-      save({ us: score('us'), them: score('them') })
-    }}>
-      <p>Finish without the live tracker. Starters count as appearances but no minutes are assumed. Include two-pointers in the points total.</p>
-      {game.rules.scoring && (['us', 'them'] as const).map(side => <fieldset key={side}>
-        <legend>{side === 'us' ? teamName(squad, game.teamId) : game.opponent}</legend>
-        <div className="pair">
-          <label>Goals<input name={`${side}-goal`} type="number" required min={0} max={999} defaultValue={game.manualResult?.[side].goal ?? 0} /></label>
-          <label>Points<input name={`${side}-point`} type="number" required min={0} max={999} defaultValue={game.manualResult?.[side].point ?? 0} /></label>
-        </div>
-      </fieldset>)}
-      <Actions close={close} label="Save result" />
-    </form>
-  </Modal>
 }
