@@ -1,5 +1,5 @@
-const version = "a79f0f0e39756bd8";
-const assets = ["assets/barlow-condensed-latin-700-normal-Dmwat-ge.woff","assets/barlow-condensed-latin-700-normal-v1xN8_Wq.woff2","assets/barlow-condensed-latin-800-italic-B5BpsPSY.woff","assets/barlow-condensed-latin-800-italic-Cnej2eWp.woff2","assets/index-ClJBDkna.js","assets/index-HTt-79FX.css","assets/manrope-cyrillic-wght-normal-DfGDO6bq.woff2","assets/manrope-greek-wght-normal-DYTlBpHj.woff2","assets/manrope-latin-ext-wght-normal-C-cYlMBm.woff2","assets/manrope-latin-wght-normal-B6Sd7_ZV.woff2","assets/manrope-vietnamese-wght-normal-CYN2vEce.woff2","icon-192.png","icon-512.png","index.html","licenses.txt","manifest.webmanifest"];
+const version = "da3aac5cee9d94f9";
+const assets = ["assets/barlow-condensed-latin-700-normal-Dmwat-ge.woff","assets/barlow-condensed-latin-700-normal-v1xN8_Wq.woff2","assets/barlow-condensed-latin-800-italic-B5BpsPSY.woff","assets/barlow-condensed-latin-800-italic-Cnej2eWp.woff2","assets/index-B5Sug3Am.css","assets/index-BrI8929A.js","assets/manrope-cyrillic-wght-normal-DfGDO6bq.woff2","assets/manrope-greek-wght-normal-DYTlBpHj.woff2","assets/manrope-latin-ext-wght-normal-C-cYlMBm.woff2","assets/manrope-latin-wght-normal-B6Sd7_ZV.woff2","assets/manrope-vietnamese-wght-normal-CYN2vEce.woff2","assets/pdf-DQ6EvJ9T.js","icon-192.png","icon-512.png","index.html","licenses.txt","manifest.webmanifest"];
 // The production build supplies the version and the exact list of public files.
 const prefix = `sideline:${self.registration.scope}:`
 const cacheName = prefix + version
