@@ -1,6 +1,7 @@
-import { slots, timeText } from './match.ts'
+import { timeText } from './match.ts'
 import type { Game, Squad } from './model.ts'
 import { matchPlayer, teamName } from './model.ts'
+import { slots } from './sports.ts'
 
 // Build the public sheet from an allow-list, never by serialising a match.
 export function sheetData(squad: Squad, game: Game) {
@@ -18,7 +19,7 @@ export function sheetData(squad: Squad, game: Game) {
     `${game.rules.periods} x ${game.rules.minutes} minutes`,
   ]
   if (coach) details.push(`Coach: ${coach.name}`)
-  const starters = slots(game.formation).map(({ position }, i) => {
+  const starters = slots(game.formation, game.sport).map(({ position }, i) => {
     const id = game.starting[i]
     return `${position} — ${id ? label(id) : 'Open'}`
   })

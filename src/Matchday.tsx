@@ -13,6 +13,7 @@ import type { Game } from './model.ts'
 import { Plan } from './Plan.tsx'
 import { forecast } from './rotations.ts'
 import { sheetData, teamSheet } from './sheet.ts'
+import { gameStart } from './sports.ts'
 import { ClockControl, Review, Tracker } from './Tracker.tsx'
 import { Confirm, Crest, dateLabel, errorMessage, Menu, Modal, PitchIcon } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
@@ -87,21 +88,22 @@ export function Matchday(props: MatchProps & {
   return <>
     <section className={`match-heading${live && tab === 'tracker' ? ' tracking' : ''}`}>
       <div className="match-description">
-        <h1><Crest kit={squad.kit} /><span>{teamName(squad, game.teamId)}</span>
+        <h1>Matchday</h1>
+        <h2><Crest kit={squad.kit} /><span>{teamName(squad, game.teamId)}</span>
           <em>vs</em><span>{game.opponent}</span><Crest kit={squad.kit === 'Maroon' ? 'Green' : 'Maroon'} away />
-        </h1>
+        </h2>
         <div className="meta">
           <span><CalendarDays />{dateLabel(game.date)} · {game.date.slice(11)}</span>
           {game.venue && <span><MapPin />{game.venue}</span>}
           <span><Users />{game.rules.size}-a-side</span>
           <span><Clock3 />{game.rules.periods} × {game.rules.minutes} min</span>
-          <span className="pill" title={game.sport}>{game.competition}</span>
+          <span className="pill">{game.sport} · {game.competition}</span>
         </div>
       </div>
       <div className="row match-actions">
         <Menu name="Game options" label={<Ellipsis />} className="btn square">
           <button onClick={props.editDetails}><Pencil />Edit game</button>
-          {(!live && (!finished || game.rules.scoring)) &&
+          {(!live && (!finished || game.rules.scoring || game.manualResult)) &&
             <button onClick={() => show('result')}><Trophy />{finished ? 'Edit result' : 'Enter result'}</button>}
           <button onClick={create}><Plus />New game</button>
           <button className="danger-text" onClick={() => show('delete')}><Trash2 />Delete game</button>
@@ -109,6 +111,8 @@ export function Matchday(props: MatchProps & {
         <button className="btn" aria-label="Share team sheet" onClick={() => show('share')}><Share2 /><span>Share</span></button>
         {live && tab !== 'tracker' && <ClockControl {...props} />}
         {live && <button className="btn" onClick={() => show('finish')}><Flag />Finish</button>}
+        {!live && !finished && <button className="btn record-result" aria-label="Enter result and stats"
+          onClick={() => show('result')}>Result &amp; stats</button>}
         {!live && !finished && <button className="btn primary" onClick={() => {
           if (starters !== game.rules.size || forecast(game, 0).invalid.size) show('start')
           else begin()
@@ -125,7 +129,7 @@ export function Matchday(props: MatchProps & {
         <button aria-pressed={tab === 'tracker'} onClick={() => setTab('tracker')}><Activity />Match tracker</button>}
       <div className="match-switch">
         {live && tab !== 'tracker' && <button className="link" onClick={() => setTab('tracker')}>
-          <span className="pill live">{timeText(at)} {game.rules.scoring && `${scoreText(us)} : ${scoreText(them)}`}</span>
+          <span className="pill live">{timeText(at)} {game.rules.scoring && `${scoreText(us, game)} : ${scoreText(them, game)}`}</span>
         </button>}
         {(games.length > 0 || squad.teams.length > 1) && <Menu name="Switch game"
           label={<>Switch game<ChevronDown /></>} className="plain">
@@ -141,26 +145,29 @@ export function Matchday(props: MatchProps & {
     {due > 0 && tab !== 'tracker' && <button className="notice warning due-banner" aria-live="polite" onClick={() => setTab('tracker')}>
       <Clock3 />{due} {due === 1 ? 'substitution' : 'substitutions'} due · Review in match tracker
     </button>}
-    {tab === 'lineup' && <Lineup key={game.rules.size} {...props} plan={plan} />}
+    {tab === 'lineup' && <Lineup key={`${game.sport}:${game.rules.size}`} {...props} plan={plan} />}
     {tab === 'plan' && <Plan {...props} />}
     {tab === 'tracker' && <Tracker {...props} />}
-    {tab === 'review' && <Review {...props} />}
+    {tab === 'review' && <Review {...props} editResult={() => show('result')} />}
     {dialog === 'share' && <Share game={game} squad={squad} close={close} />}
     {dialog === 'start' && <Confirm title="Start this game?" label="Start game" close={close} confirm={begin}>
-      <p>You’ve picked {starters} of {game.rules.size} starters. You can still change the line-up after throw-in.</p>
+      <p>You’ve picked {starters} of {game.rules.size} starters. You can still change the line-up after {gameStart(game.sport).toLowerCase()}.</p>
       {!!forecast(game, 0).invalid.size && <p className="notice warning">Some planned substitutions need attention.</p>}
     </Confirm>}
     {dialog === 'finish' && <Confirm title="Finish game?" label="Finish & rate" close={close} confirm={() => {
       edit(g => finish(g, Date.now(), squad))
       setTab('review')
     }}>
-      <p>Save {game.rules.scoring ? `the result ${scoreText(us)} : ${scoreText(them)}` : 'this match'} and playing time.
+      <p>Save {game.rules.scoring ? `the result ${scoreText(us, game)} : ${scoreText(them, game)}` : 'this match'} and playing time.
         The match log will be locked.</p>
     </Confirm>}
-    {dialog === 'result' && <ResultForm game={game} squad={squad} close={close} save={scores => {
+    {dialog === 'result' && <ResultForm game={game} squad={squad} close={close} save={(scores, stats) => {
       edit(g => {
-        if (finished) correctResult(g, scores)
-        else { g.manualResult = scores; finish(g, Date.now(), squad) }
+        if (stats) {
+          g.manualResult = scores
+          g.manualStats = stats
+          if (!finished) finish(g, Date.now(), squad)
+        } else correctResult(g, scores)
       })
       setTab('review')
       close()

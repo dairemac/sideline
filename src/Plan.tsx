@@ -6,6 +6,7 @@ import { changePlayer, duration, elapsed, matchState, timeText } from './match.t
 import { matchPlayer, newId } from './model.ts'
 import type { Change, Game } from './model.ts'
 import { canApply, forecast, suggest } from './rotations.ts'
+import { hasKeeper, playingArea } from './sports.ts'
 import { Actions, Empty, Modal, TimeFields } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
 
@@ -44,7 +45,7 @@ export function ChangeEditor({ game, squad, edit, at, current, immediate, close 
         {game.status === 'live' && when <= at && <p className="notice warning">This change will be due immediately.</p>}
       </>}
       <label>Coming off<select name="off" required defaultValue={current?.off ?? ''} key={`off-${field.join()}`}>
-        <option value="">Choose a player on the pitch</option>
+        <option value="">Choose a player on the {playingArea(game.sport)}</option>
         {field.map(id => <option key={id} value={id}>{label(id)}</option>)}
       </select></label>
       <label>Going on<select name="on" required defaultValue={current?.on ?? ''} key={`on-${bench.join()}`}>
@@ -68,7 +69,7 @@ function Suggestion({ game, at, edit, close }: MatchProps & { close: () => void 
       edit(g => { g.plan = plan })
       close()
     }}>
-      <p>Share time across everyone, including the goalkeeper. Live suggestions take minutes already played into account.</p>
+      <p>Share time across everyone{hasKeeper(game.sport) && ', including the goalkeeper'}. Live suggestions take minutes already played into account.</p>
       <label>Rotation timing<select value={interval} onChange={e => setInterval(Number(e.target.value))}>
         <option value={0}>Equal playing time</option>
         {[3, 5, 7.5, 10, 15, 20].map(n => <option key={n} value={n * 60}>Every {n} minutes</option>)}
@@ -156,7 +157,7 @@ export function Plan(props: MatchProps) {
     </div>
     <section className="card forecast">
       <div className="card-title"><h2>Projected time</h2><small>{timeText(duration(game))} match</small></div>
-      <p className="hint"><Info />Time on the pitch if you follow this plan. Dark green shows actual time played.</p>
+      <p className="hint"><Info />Time on the {playingArea(game.sport)} if you follow this plan. Dark green shows actual time played.</p>
       {game.available.map(id => <div key={id} className="time-row">
         <div className="split"><strong>{matchPlayer(squad, game, id).name}</strong><span>{timeText(seconds.get(id)!)}</span></div>
         <div className="bar">

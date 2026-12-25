@@ -2,22 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { demoWorkspace } from '../src/demo.ts'
 import {
-  addMatchPlayer, autoPick, changePlayer, copyLineup, correctResult, duration, elapsed, emptyScore, finish, layouts,
-  lineupSources, matchState, pause, resizeGame, result, scoreboard, scoreText, setAvailable, setClock, start, total, undo,
+  addMatchPlayer, autoPick, changePlayer, copyLineup, correctResult, duration, elapsed, emptyScore, finish,
+  lineupSources, matchState, newGame, pause, resizeGame, result, scoreboard, scoreText, setAvailable, setClock, start, total, undo,
 } from '../src/match.ts'
 import { enableFixedNumbers, matchPlayer, newId, nextNumber, playerName, usedNumbers } from '../src/model.ts'
-import type { CustomEntry, CustomStat } from '../src/model.ts'
+import type { CustomEntry, CustomStat, ManualStats } from '../src/model.ts'
 import { parseBackup } from '../src/repository.ts'
 import { forecast, suggest } from '../src/rotations.ts'
 import { teamSheet } from '../src/sheet.ts'
-import { balance, customTotals, playerStats } from '../src/stats.ts'
+import { defaultRules, layouts, slots } from '../src/sports.ts'
+import { balance, customTotals, playerStats, teamStats } from '../src/stats.ts'
 
 test('equal time covers all players within one second for different team and bench sizes', () => {
   const game = demoWorkspace().squads[0].games[0]
   for (let size = 3; size <= 15; size++) {
     for (let extra = 1; extra <= 15; extra++) {
       game.rules = { ...game.rules, size }
-      game.formation = layouts(size)[0]
+      game.formation = layouts(size, game.sport)[0]
       game.available = Array.from({ length: size + extra }, () => newId())
       game.starting = game.available.slice(0, size)
       game.plan = suggest(game, 0)
@@ -87,13 +88,13 @@ test('copy offers this team’s last start first, not its final positions, and r
   assert.deepEqual(lineupSources(squad, target), [recent, older, fixture])
   assert.throws(() => copyLineup(target, other), /another starting line-up/)
   assert.throws(() => copyLineup(target, target), /another starting line-up/)
-  assert.throws(() => copyLineup(older, recent), /before throw-in/)
+  assert.throws(() => copyLineup(older, recent), /before the game starts/)
   start(fixture, 0, squad)
-  assert.throws(() => copyLineup(fixture, recent), /before throw-in/)
+  assert.throws(() => copyLineup(fixture, recent), /before the game starts/)
   assert.ok(lineupSources(squad, target).includes(fixture))
   setAvailable(target, target.available.slice(1), squad)
   target.starting.fill(null)
-  target.formation = layouts(12)[1]
+  target.formation = layouts(12, target.sport)[1]
   const before = structuredClone(target)
   const original = structuredClone(recent)
   const picks = copyLineup(target, recent)
@@ -314,8 +315,8 @@ test('youth goal values, two-pointers, participation and per-game ratings are in
   game.events.push({ type: 'stat', kind: 'goal', id: newId(), at: 25, playerId: null, side: 'them' })
   finish(game, 60_000, squad)
   game.ratings[playerId] = 3
-  assert.equal(scoreText(scoreboard(game).us), '1-05')
-  assert.equal(total(scoreboard(game).us, game.rules), 7)
+  assert.equal(scoreText(scoreboard(game).us, game), '1-05')
+  assert.equal(total(scoreboard(game).us, game), 7)
   assert.equal(result(game), 'Win')
   const stats = playerStats([game], 0)
   assert.equal(stats.get(playerId)?.wide, 1)
@@ -347,6 +348,172 @@ test('a corrected final score survives backup and can revert to the log without 
   assert.equal(result(restored), 'Win')
   assert.deepEqual(restored, before)
   game.manualResult = scores
+  assert.throws(() => parseBackup(JSON.stringify(data)), /inconsistent/)
+})
+
+test('soccer, rugby and basketball use their own positions, scores and report columns', () => {
+  const data = demoWorkspace()
+  const squad = data.squads[0]
+  for (const [sport, kinds, score, first, last] of [
+    ['Soccer', ['goal', 'assist', 'shot', 'tackle'], 1, 'Goalkeeper', 'Forward'],
+    ['Rugby', ['try', 'conversion', 'penalty', 'drop', 'penaltyTry', 'turnover'], 20, 'Prop', 'Full-back'],
+    ['Basketball', ['freeThrow', 'two', 'three', 'assist', 'rebound'], 6, 'Point guard', 'Centre'],
+  ] as const) {
+    const game = newGame(squad, {
+      teamId: squad.teams[0].id, sport, opponent: 'West', venue: '', date: '2026-02-01T12:00',
+      competition: 'Friendly', rules: defaultRules(sport),
+    })
+    squad.games.push(game)
+    const roles = slots(game.formation, sport).map(slot => slot.position)
+    assert.equal(roles[0], first)
+    assert.equal(roles.at(-1), last)
+    assert.equal(roles.includes('Goalkeeper'), sport === 'Soccer')
+    game.starting = autoPick(game, squad)
+    const playerId = game.starting[0]!
+    start(game, 0, squad)
+    for (const kind of kinds) game.events.push({ id: newId(), at: 10, type: 'stat', playerId, kind, side: 'us' })
+    finish(game, 35_000, squad)
+    const original = parseBackup(JSON.stringify(data)).squads[0].games.at(-1)!
+    const scoreKind = sport === 'Soccer' ? 'goal' : 'point'
+    assert.equal(scoreText(scoreboard(original).us, original), String(score))
+    assert.equal(result(original), 'Win')
+    assert.equal(teamStats([original])[scoreKind], score)
+    assert.equal(playerStats([original], 0).get(playerId)?.[scoreKind], score)
+    const corrected = { us: emptyScore(), them: { ...emptyScore(), [scoreKind]: score } }
+    correctResult(game, corrected)
+    assert.equal(result(game), 'Loss')
+    assert.equal(playerStats([game], 0).get(playerId)?.[scoreKind], score)
+    correctResult(game, { us: corrected.them, them: emptyScore() })
+    assert.deepEqual(game, original)
+    game.events.push({ id: newId(), at: 11, type: 'stat', playerId, kind: 'wide', side: 'us' })
+    assert.throws(() => parseBackup(JSON.stringify(data)), /inconsistent/)
+    game.events.pop()
+  }
+})
+
+test('copying the same size across sports keeps the target formation and all available starters', () => {
+  const data = demoWorkspace()
+  const squad = data.squads[0]
+  const [target, source] = squad.games
+  source.sport = 'Soccer'
+  target.sport = 'Basketball'
+  resizeGame(target, defaultRules('Basketball'))
+  resizeGame(source, { ...defaultRules('Soccer'), size: 5 })
+  source.plan = []
+  target.plan = []
+  const before = [...target.formation]
+  Object.assign(target, copyLineup(target, source))
+  assert.deepEqual(target.formation, before)
+  assert.deepEqual(new Set(target.starting), new Set(source.starting))
+  assert.doesNotMatch(teamSheet(squad, target), /Goalkeeper/)
+  assert.match(teamSheet(squad, target), /Point guard/)
+  assert.deepEqual(parseBackup(JSON.stringify(data)), data)
+})
+
+test('rugby selection fills specific positions before general forward and back preferences', () => {
+  const squad = demoWorkspace().squads[0]
+  const [game] = squad.games
+  game.sport = 'Rugby'
+  resizeGame(game, defaultRules('Rugby'))
+  squad.players.forEach((p, i) => { p.position = i < 8 ? 'Back' : 'Forward' })
+  squad.players[15].position = 'Hooker'
+  const picks = autoPick(game, squad)
+  assert.equal(picks[1], squad.players[15].id)
+  assert.deepEqual(new Set(picks.slice(0, 8)), new Set(game.available.slice(8)))
+  assert.ok(picks.slice(8).every(id => id && game.available.slice(0, 8).includes(id)))
+})
+
+test('manual reports count only known play, merge team and player extras and preserve the official result', () => {
+  const data = demoWorkspace()
+  const squad = data.squads[0]
+  const [game] = squad.games
+  const [starter, unmeasured] = game.available
+  const bench = game.available.at(-1)!
+  const tally: CustomStat = { id: newId(), name: 'Catches', perPlayer: true, archived: false, values: { type: 'count' } }
+  const restart: CustomStat = { ...tally, id: newId(), name: 'Kick-outs', perPlayer: false,
+    values: { type: 'choice', choices: ['Won', 'Lost'] } }
+  const effort: CustomStat = { ...tally, id: newId(), name: 'Effort', values: { type: 'number', min: 0, max: 5 } }
+  squad.customStats.push(tally, restart, effort)
+  const stats: ManualStats = {
+    team: { counts: { tackle: 2 }, custom: [{ statId: restart.id, value: 'Won', amount: 4 }] },
+    players: {
+      [starter]: { minutes: 20, counts: { goal: 1, two: 1 }, custom: [{ statId: effort.id, value: 0, amount: 1 }] },
+      [bench]: { minutes: 10, counts: { tackle: 3, save: 0 }, custom: [{ statId: tally.id, value: 1, amount: 5 }] },
+    },
+  }
+  game.rules = { ...game.rules, twoPointers: true }
+  game.manualResult = { us: { ...emptyScore(), goal: 2, point: 3 }, them: emptyScore() }
+  game.manualStats = stats
+  finish(game, Date.now(), squad)
+  const restore = () => parseBackup(JSON.stringify(data)).squads[0].games[0]
+  const report = restore()
+  const rows = playerStats([report], 0)
+  assert.deepEqual(report.events, [])
+  assert.equal(report.clock.elapsed, 0)
+  assert.equal(rows.get(starter)?.point, 2)
+  assert.equal(rows.get(bench)?.appearances, 1)
+  assert.equal(rows.get(bench)?.starts, 0)
+  assert.equal(rows.get(bench)?.seconds, 600)
+  assert.equal(rows.get(bench)?.save, 0)
+  assert.equal(rows.get(unmeasured)?.timed, false)
+  assert.equal(rows.get(unmeasured)?.save, undefined)
+  assert.deepEqual(teamStats([report]), { goal: 2, point: 3, two: 1, save: 0, tackle: 5 })
+  assert.equal(customTotals([report], bench).get(tally.id)?.count, 5)
+  assert.equal(customTotals([report]).get(restart.id)?.choices.get('Won'), 4)
+  assert.equal(customTotals([report], starter).get(effort.id)?.sum, 0)
+  assert.doesNotMatch(teamSheet(squad, report), /Effort|Catches|Won|tackle/i)
+  stats.team.custom[0].amount = 8
+  assert.equal(customTotals([restore()]).get(restart.id)?.count, 8)
+  const invalid = (change: (stats: ManualStats) => void) => {
+    game.manualStats = structuredClone(stats)
+    change(game.manualStats)
+    assert.throws(restore, /inconsistent|supported/)
+  }
+  invalid(s => { s.players[bench].minutes = 31 })
+  invalid(s => {
+    for (const id of game.available) s.players[id] = { counts: {}, custom: [], minutes: 30 }
+  })
+  invalid(s => { s.players[starter].counts.two = 2 })
+  invalid(s => { s.players[starter].counts.try = 1 })
+  invalid(s => { s.team.counts.tackle = -1 })
+  invalid(s => { s.team.custom[0].value = 'Unknown' })
+  invalid(s => { s.team.custom[0].amount = 1.5 })
+  invalid(s => { s.players[starter].custom[0].value = 6 })
+  invalid(s => { s.players[starter].custom.push(...s.team.custom) })
+  invalid(s => { s.players[newId()] = s.players[starter] })
+  game.manualStats = stats
+  game.manualResult = null
+  assert.throws(restore, /inconsistent/)
+})
+
+test('a manual basketball result includes guests and unmeasured appearances without inventing extra points', () => {
+  const data = demoWorkspace()
+  const squad = data.squads[0]
+  const [game] = squad.games
+  game.sport = 'Basketball'
+  resizeGame(game, defaultRules(game.sport))
+  const guest = { id: newId(), name: 'Guest', number: null, position: 'Centre' } as const
+  const bench = game.available[6]
+  addMatchPlayer(squad, game.id, guest, 'game')
+  game.manualResult = { us: { ...emptyScore(), point: 10 }, them: emptyScore() }
+  game.manualStats = {
+    team: { counts: { two: 2 }, custom: [] },
+    players: {
+      [guest.id]: { counts: { freeThrow: 1, three: 1, rebound: 3 }, custom: [] },
+      [bench]: { counts: {}, custom: [] },
+    },
+  }
+  finish(game, 0, squad)
+  const report = parseBackup(JSON.stringify(data)).squads[0].games[0]
+  const players = playerStats([report], 0)
+  assert.equal(players.get(bench)?.appearances, 1)
+  assert.equal(players.get(bench)?.timed, false)
+  assert.equal(players.get(guest.id)?.point, 4)
+  assert.deepEqual(teamStats([report]), { point: 10, freeThrow: 1, two: 2, three: 1, rebound: 3 })
+  game.manualResult.us.point = 7
+  assert.throws(() => parseBackup(JSON.stringify(data)), /inconsistent/)
+  game.manualResult.us.point = 10
+  game.manualResult.them.goal = 1
   assert.throws(() => parseBackup(JSON.stringify(data)), /inconsistent/)
 })
 

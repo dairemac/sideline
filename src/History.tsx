@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { CalendarDays, ChartColumn, ChevronRight, Clock3, LockKeyhole, MapPin, Pencil, Plus } from 'lucide-react'
 import { CustomStats, CustomSummary } from './CustomStats.tsx'
-import { elapsed, fixtures, points, result, results, scoreboard, scoreText, timeText, total } from './match.ts'
+import { elapsed, fixtures, result, results, scoreboard, scoreText, timeText, total } from './match.ts'
 import { playerName, rosterLabel, teamName } from './model.ts'
 import type { Edit, Game, Squad } from './model.ts'
-import { average, playerStats } from './stats.ts'
+import { preferredPosition, statLabel } from './sports.ts'
+import { average, playerStats, reportKinds, teamStats } from './stats.ts'
 import { Crest, dateLabel, Empty, Jersey } from './ui.tsx'
 
 function TeamFilter({ squad, value, set }: { squad: Squad; value: string; set: (value: string) => void }) {
@@ -33,7 +34,7 @@ function Fixture({ game, squad, now, open }: { game: Game; squad: Squad; now: nu
     <div className="fixture-state">
       {game.status === 'live' && <span className="pill live"><Clock3 />Live {timeText(elapsed(game, now))}</span>}
       {game.status === 'upcoming' && <small>{game.starting.filter(Boolean).length}/{game.rules.size} picked</small>}
-      {game.status !== 'upcoming' && game.rules.scoring && <strong>{scoreText(us)} : {scoreText(them)}</strong>}
+      {game.status !== 'upcoming' && game.rules.scoring && <strong>{scoreText(us, game)} : {scoreText(them, game)}</strong>}
       {game.status === 'finished' && <span className={`pill ${outcome?.toLowerCase() ?? ''}`}>{outcome ?? 'Played'}</span>}
     </div>
     <ChevronRight />
@@ -52,7 +53,7 @@ export function Games({ squad, now, open, create, resultsTab, navigate, editDeta
   const shown = resultsTab ? completed : upcoming
   return <>
     <div className="split page-heading">
-      <div><h1>Games</h1><p>{squad.name}</p></div>
+      <div><h1>{resultsTab ? 'Results' : 'Games'}</h1><p>{squad.name}</p></div>
       <button className="btn primary" onClick={create}><Plus />New game</button>
     </div>
     <div className="tabs">
@@ -68,7 +69,7 @@ export function Games({ squad, now, open, create, resultsTab, navigate, editDeta
       </div>)}
       {!shown.length && <Empty icon={<CalendarDays />} title={resultsTab ? 'No results yet' : 'No fixtures yet'}>
         <p>{!resultsTab ? 'Create a game to pick your team and plan changes.' :
-          'Finish a game or enter a result from a fixture’s menu.'}</p>
+          'Finish a live game or open a fixture and choose Result & stats.'}</p>
       </Empty>}
     </div>
   </>
@@ -111,6 +112,8 @@ function TeamReport({ squad, now, games, open, showPlayer }: StatsProps & { game
   const [order, sort] = useState('Time played')
   const names = new Map(squad.players.map(p => [p.id, playerName(squad, p)]))
   const rows = [...playerStats(games, now)].filter(([id]) => names.has(id))
+  const columns = reportKinds(games)
+  const totals = teamStats(games)
   const name = (id: string) => names.get(id)!
   rows.sort(([aid, a], [bid, b]) => {
     if (order === 'Rating') return (average(b.ratings) ?? 0) - (average(a.ratings) ?? 0)
@@ -138,18 +141,20 @@ function TeamReport({ squad, now, games, open, showPlayer }: StatsProps & { game
         {!!rows.length && <small className="swipe-hint">Scroll across for scores and ratings.</small>}
         <div className="table-scroll">
           <table>
-            <thead><tr><th>Player</th><th>Games</th><th>Starts</th><th>Time (m:s)</th><th>Goals</th><th>Points</th>
-              <th>Wides</th><th>Saves</th><th>Tackles</th><th>Avg. rating</th></tr></thead>
+            <thead><tr><th>Player</th><th>Games</th><th>Starts</th><th>Time (m:s)</th>
+              {columns.map(kind => <th key={kind}>{statLabel(kind)}</th>)}<th>Avg. rating</th></tr></thead>
             <tbody>{rows.map(([id, row]) => <tr key={id}>
               <th><button className="link" onClick={() => showPlayer(id)}>{name(id)}<ChevronRight /></button></th>
-              <td>{row.appearances}</td><td>{row.starts}</td><td>{timeText(row.seconds)}</td>
-              <td>{row.goal}</td><td>{points(row)}</td><td>{row.wide}</td><td>{row.save}</td><td>{row.tackle}</td>
+              <td>{row.appearances}</td><td>{row.starts}</td><td>{row.timed ? timeText(row.seconds) : '–'}</td>
+              {columns.map(kind => <td key={kind}>{row[kind] ?? '–'}</td>)}
               <td>{average(row.ratings)?.toFixed(1) ?? '–'}</td>
             </tr>)}</tbody>
+            <tfoot><tr><th>Team totals</th><td colSpan={3}></td>
+              {columns.map(kind => <td key={kind}>{totals[kind] ?? '–'}</td>)}<td></td></tr></tfoot>
           </table>
         </div>
         <p className="hint"><LockKeyhole />Ratings are private, from 1 to 3. Unrated games are excluded from the average.
-          Time and individual scores come from live tracking only.</p>
+          Team totals include guests and unassigned stats. A dash means no value was recorded.</p>
       </div>
       <CustomSummary games={games} squad={squad} />
       <div className="card results">
@@ -158,7 +163,7 @@ function TeamReport({ squad, now, games, open, showPlayer }: StatsProps & { game
           const { us, them } = scoreboard(game)
           return <button className="split list-row" key={game.id} onClick={() => open(game)}>
             <span>{dateLabel(game.date)}</span><strong>{teamName(squad, game.teamId)} vs {game.opponent}</strong>
-            {game.rules.scoring && <b>{total(us, game.rules)} : {total(them, game.rules)}</b>}
+            {game.rules.scoring && <b>{total(us, game)} : {total(them, game)}</b>}
             <ChevronRight />
           </button>
         })}
@@ -176,8 +181,7 @@ function PlayerReport({ squad, games, now, open, playerId, showPlayer, navigate 
   </Empty></div>
   const history = games.filter(g => g.available.includes(player.id))
   const stats = playerStats(history, now).get(player.id)
-  const tracked = history.some(g => !g.manualResult)
-  const scored = history.some(g => !g.manualResult && g.rules.scoring)
+  const columns = reportKinds(history)
   return <div className="stack player-report">
     <div className="card pad split player-profile">
       <div className="row">
@@ -186,15 +190,11 @@ function PlayerReport({ squad, games, now, open, playerId, showPlayer, navigate 
           <select aria-label="Player" value={player.id} onChange={e => showPlayer(e.target.value)}>
             {players.map(p => <option key={p.id} value={p.id}>{rosterLabel(squad, p)}{p.archived && ' (archived)'}</option>)}
           </select>
-          <p>{player.position}{squad.teams.length > 1 && ` · ${teamName(squad, player.teamId)}`}</p>
+          <p>{preferredPosition(squad.sport, player.position)}{squad.teams.length > 1 && ` · ${teamName(squad, player.teamId)}`}</p>
         </div>
       </div>
       {stats && <div className="player-totals">
-        <div><small>Goals</small><strong>{scored ? stats.goal : '–'}</strong></div>
-        <div><small>Points</small><strong>{scored ? points(stats) : '–'}</strong></div>
-        <div><small>Wides</small><strong>{scored ? stats.wide : '–'}</strong></div>
-        <div><small>Saves</small><strong>{tracked ? stats.save : '–'}</strong></div>
-        <div><small>Tackles</small><strong>{tracked ? stats.tackle : '–'}</strong></div>
+        {columns.map(kind => <div key={kind}><small>{statLabel(kind)}</small><strong>{stats[kind] ?? '–'}</strong></div>)}
       </div>}
     </div>
     {!stats ? <div className="card"><Empty icon={<ChartColumn />} title="No match stats yet">
@@ -203,7 +203,7 @@ function PlayerReport({ squad, games, now, open, playerId, showPlayer, navigate 
       <div className="numbers">
         <div className="card"><small>Appearances</small><strong>{stats.appearances}</strong></div>
         <div className="card"><small>Starts</small><strong>{stats.starts}</strong></div>
-        <div className="card"><small>Time (m:s)</small><strong>{tracked ? timeText(stats.seconds) : '–'}</strong></div>
+        <div className="card"><small>Time (m:s)</small><strong>{stats.timed ? timeText(stats.seconds) : '–'}</strong></div>
         <div className="card"><small>Avg. rating</small><strong>{average(stats.ratings)?.toFixed(1) ?? '–'}</strong></div>
       </div>
       <CustomSummary games={history} squad={squad} playerId={player.id} />
@@ -212,28 +212,27 @@ function PlayerReport({ squad, games, now, open, playerId, showPlayer, navigate 
         <small className="swipe-hint">Scroll across for scores and ratings.</small>
         <div className="table-scroll">
           <table>
-            <thead><tr><th>Opponent</th><th>Role</th><th>Time (m:s)</th><th>Goals</th><th>Points</th>
-              <th>Wides</th><th>Saves</th><th>Tackles</th><th>Rating</th></tr></thead>
+            <thead><tr><th>Opponent</th><th>Role</th><th>Time (m:s)</th>
+              {columns.map(kind => <th key={kind}>{statLabel(kind)}</th>)}<th>Rating</th></tr></thead>
             <tbody>{history.map(game => {
               const row = playerStats([game], now).get(player.id)!
-              const played = !game.manualResult && row.appearances > 0
-              const scoring = played && game.rules.scoring
+              const played = row.appearances > 0
               return <tr key={game.id}>
                 <th>
                   <button className="link" onClick={() => open(game)}>{game.opponent}<ChevronRight /></button>
                   <small>{dateLabel(game.date, true)} · {game.sport}
                     {squad.teams.length > 1 && ` · ${teamName(squad, game.teamId)}`}</small>
                 </th>
-                <td>{row.starts ? 'Started' : game.manualResult ? '–' : played ? 'Sub' : 'Did not play'}</td>
-                <td>{game.manualResult ? 'Not tracked' : played ? timeText(row.seconds) : '–'}</td>
-                <td>{scoring ? row.goal : '–'}</td><td>{scoring ? points(row) : '–'}</td><td>{scoring ? row.wide : '–'}</td>
-                <td>{played ? row.save : '–'}</td><td>{played ? row.tackle : '–'}</td><td>{game.ratings[player.id] ?? '–'}</td>
+                <td>{row.starts ? 'Started' : game.manualResult ? played ? 'Played' : '–' : played ? 'Sub' : 'Did not play'}</td>
+                <td>{row.timed ? timeText(row.seconds) : game.manualResult ? 'Not tracked' : '–'}</td>
+                {columns.map(kind => <td key={kind}>{row[kind] ?? '–'}</td>)}
+                <td>{game.ratings[player.id] ?? '–'}</td>
               </tr>
             })}</tbody>
           </table>
         </div>
         <p className="hint"><LockKeyhole />Private ratings are from 1 to 3. Unrated games don’t affect the average.
-          Only live tracking contributes time and individual scores. Points include two-pointers.</p>
+          Totals include live and manually entered stats, not missing minutes. Points include multi-point scores.</p>
       </div>
     </>}
   </div>

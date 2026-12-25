@@ -1,13 +1,21 @@
 import { z } from 'zod'
 
-export const sports = ['Gaelic football', 'Hurling', 'Camogie', "Ladies' football"] as const
-export const positions = ['Any position', 'Goalkeeper', 'Back', 'Midfield', 'Forward'] as const
+export const sports = ['Gaelic football', 'Hurling', 'Camogie', "Ladies' football", 'Soccer', 'Rugby', 'Basketball'] as const
+export const positions = [
+  'Any position', 'Goalkeeper', 'Back', 'Midfield', 'Forward', 'Defender', 'Midfielder',
+  'Prop', 'Hooker', 'Lock', 'Flanker', 'Number 8', 'Scrum-half', 'Fly-half', 'Wing', 'Centre', 'Full-back',
+  'Point guard', 'Shooting guard', 'Small forward', 'Power forward',
+] as const
 export const kits = ['Royal blue', 'Green', 'Maroon', 'Red', 'Sky blue', 'Gold', 'Black', 'Purple', 'White'] as const
 export const hoopDirections = ['Horizontal', 'Vertical'] as const
 export const maxHoops = 12
 export const nameFormats = ['First only', 'Surname only', 'First + surname', 'First + surname initial', 'First initial + surname'] as const
 export const fullName = 'First + surname'
-export const kinds = ['goal', 'point', 'two', 'wide', 'save', 'tackle'] as const
+export const kinds = [
+  'goal', 'point', 'two', 'wide', 'save', 'tackle', 'assist', 'shot',
+  'try', 'conversion', 'penalty', 'drop', 'penaltyTry', 'turnover',
+  'freeThrow', 'three', 'rebound', 'steal', 'block',
+] as const
 
 const id = z.uuid()
 const name = z.string().trim().min(1).max(80)
@@ -70,6 +78,16 @@ const event = z.discriminatedUnion('type', [
 
 const score = z.object({ goal: count, point: count, two: count })
 const scores = z.object({ us: score, them: score })
+const manualLine = z.object({
+  counts: z.partialRecord(z.enum(kinds), count.max(999)),
+  custom: z.array(z.object({
+    statId: id, value: z.union([name, z.int()]), amount: count.max(999),
+  })),
+})
+export const manualStatsSchema = z.object({
+  team: manualLine,
+  players: z.record(id, manualLine.extend({ minutes: count.optional() })),
+})
 const game = z.object({
   id,
   teamId: id,
@@ -79,7 +97,7 @@ const game = z.object({
   venue: z.string().trim().max(80),
   competition: name,
   rules,
-  formation: z.array(count.positive().max(4)).min(1).max(5),
+  formation: z.array(count.positive().max(4)).min(1).max(6),
   guests: z.array(playerInfo).default([]),
   jerseyNumbers: z.record(id, z.int().positive()).optional(),
   available: z.array(id),
@@ -90,6 +108,7 @@ const game = z.object({
   events: z.array(event),
   ratings: z.record(id, rating),
   manualResult: scores.nullable(),
+  manualStats: manualStatsSchema.optional(),
   scoreCorrection: scores.optional(),
 })
 
@@ -121,6 +140,10 @@ export const workspaceSchema = z.object({
 })
 
 export type Rules = z.infer<typeof rules>
+export type Sport = typeof sports[number]
+export type ManualStats = z.infer<typeof manualStatsSchema>
+export type ManualPlayer = ManualStats['players'][string]
+export type StatCounts = ManualPlayer['counts']
 export type PlayerInfo = z.infer<typeof playerInfo>
 export type Player = z.infer<typeof player>
 export type Coach = z.infer<typeof coach>

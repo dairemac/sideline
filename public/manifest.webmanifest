@@ -1,7 +1,7 @@
 {
-  "name": "Sideline - Gaelic Games",
+  "name": "Sideline - Team Manager",
   "short_name": "Sideline",
-  "description": "Team selection, rotations and match tracking for Gaelic games.",
+  "description": "Team selection, rotations and match tracking for Gaelic games, soccer, rugby and basketball.",
   "theme_color": "#0b302b",
   "background_color": "#f4f6f4",
   "display": "standalone",

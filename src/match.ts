@@ -1,39 +1,6 @@
 import { eligible, lockNumbers, matchPool, newId } from './model.ts'
-import type { Game, Kind, MatchEvent, Player, PlayerInfo, Rules, Score, Scores, Squad } from './model.ts'
-
-// Outfield lines run from the full backs towards the opposing goal.
-const formations: Record<number, number[][]> = {
-  3: [[1, 1], [2]],
-  4: [[1, 1, 1], [2, 1]],
-  5: [[1, 2, 1], [2, 2]],
-  6: [[2, 1, 2], [1, 2, 2]],
-  7: [[2, 2, 2], [1, 2, 2, 1]],
-  8: [[2, 3, 2], [2, 2, 2, 1]],
-  9: [[3, 2, 3], [2, 2, 2, 2]],
-  10: [[3, 3, 3], [2, 2, 3, 2]],
-  11: [[2, 2, 2, 2, 2], [3, 2, 2, 3]],
-  12: [[3, 3, 2, 3], [2, 2, 3, 2, 2], [3, 2, 3, 3]],
-  13: [[2, 3, 2, 3, 2], [3, 3, 3, 3]],
-  14: [[3, 3, 2, 3, 2], [2, 3, 2, 3, 3]],
-  15: [[3, 3, 2, 3, 3], [3, 3, 3, 3, 2]],
-}
-
-export function layouts(size: number) {
-  return formations[size]
-}
-
-export function slots(formation: number[]) {
-  const rows = [1, ...formation]
-  return rows.flatMap((length, row) => {
-    const position: Player['position'] = row === 0 ? 'Goalkeeper' : row <= Math.floor(formation.length / 2)
-      ? 'Back' : formation.length > 2 && row === Math.floor(formation.length / 2) + 1 ? 'Midfield' : 'Forward'
-    return Array.from({ length }, (_, column) => ({
-      position,
-      x: 50 + (column - (length - 1) / 2) * (length === 2 ? 34 : 84 / length),
-      y: 89 - 77 * row / formation.length,
-    }))
-  })
-}
+import type { Game, Kind, PlayerInfo, Rules, Score, Scores, Squad } from './model.ts'
+import { hasKeeper, layouts, preferredPosition, rugbyUnit, slots, sportFamily, statPoints } from './sports.ts'
 
 type Details = Pick<Game, 'teamId' | 'sport' | 'opponent' | 'date' | 'venue' | 'competition' | 'rules'>
 
@@ -49,7 +16,7 @@ export function results(games: Game[]) {
 export function newGame(squad: Squad, details: Details): Game {
   return {
     id: newId(), ...details,
-    formation: layouts(details.rules.size)[0],
+    formation: layouts(details.rules.size, details.sport)[0],
     guests: [], available: eligible(squad, details.teamId).map(p => p.id),
     starting: Array(details.rules.size).fill(null),
     plan: [], status: 'upcoming', clock: { period: 1, elapsed: 0, since: null },
@@ -78,10 +45,10 @@ export function addMatchPlayer(squad: Squad, gameId: string, player: PlayerInfo,
 }
 
 export function resizeGame(game: Game, rules: Rules) {
-  if (rules.size !== game.rules.size) {
-    game.formation = layouts(rules.size)[0]
+  const choices = layouts(rules.size, game.sport)
+  if (!choices.some(layout => layout.join() === game.formation.join())) game.formation = choices[0]
+  if (rules.size !== game.rules.size)
     game.starting = Array.from({ length: rules.size }, (_, i) => game.starting[i] ?? null)
-  }
   game.rules = rules
 }
 
@@ -92,11 +59,17 @@ export function setAvailable(game: Game, ids: string[], squad: Squad) {
   if (game.status === 'live') lockNumbers(squad, game)
 }
 
-function fillPositions(places: ReturnType<typeof slots>, pool: Pick<PlayerInfo, 'id' | 'position'>[]) {
-  const picks = places.map(slot => {
-    const index = pool.findIndex(p => p.position === slot.position)
+function fillPositions(sport: Game['sport'], places: ReturnType<typeof slots>, pool: Pick<PlayerInfo, 'id' | 'position'>[]) {
+  function take(matches: (position: PlayerInfo['position']) => boolean) {
+    const index = pool.findIndex(p => matches(p.position))
     return index < 0 ? null : pool.splice(index, 1)[0].id
-  })
+  }
+  const picks = places.map(slot => take(position => position === slot.position))
+  if (sport === 'Rugby') {
+    for (const [i, slot] of places.entries()) {
+      picks[i] ??= take(position => rugbyUnit(position) === rugbyUnit(slot.position))
+    }
+  }
   return picks.map(id => id ?? pool.shift()?.id ?? null)
 }
 
@@ -109,7 +82,8 @@ export function autoPick(game: Game, squad: Squad) {
   const pool = matchPool(squad, game).filter(p => game.available.includes(p.id))
     .sort((a, b) => (starts.get(a.id) ?? 0) - (starts.get(b.id) ?? 0)
       || (squad.fixedNumbers ? (a.number ?? 0) - (b.number ?? 0) : 0))
-  return fillPositions(slots(game.formation), pool)
+  return fillPositions(game.sport, slots(game.formation, game.sport),
+    pool.map(p => ({ id: p.id, position: preferredPosition(game.sport, p.position) })))
 }
 
 function canCopyFrom(game: Game, source: Game) {
@@ -123,15 +97,17 @@ export function lineupSources(squad: Squad, game: Game) {
 }
 
 export function copyLineup(game: Game, source: Game): Pick<Game, 'formation' | 'starting'> {
-  if (!canCopyFrom(game, source)) throw new Error('Choose another starting line-up for this team before throw-in.')
+  if (!canCopyFrom(game, source)) throw new Error('Choose another starting line-up for this team before the game starts.')
   const starters = source.starting.map(id => id && game.available.includes(id) ? id : null)
-  if (game.rules.size === source.rules.size) return { formation: [...source.formation], starting: starters }
+  if (game.rules.size === source.rules.size && sportFamily(game.sport) === sportFamily(source.sport))
+    return { formation: [...source.formation], starting: starters }
 
-  // For a different format, keep the keeper and match outfielders by the roles they actually started in.
-  const original = slots(source.formation)
-  const pool = starters.flatMap((id, i) => id && i > 0 ? [{ id, position: original[i].position }] : [])
-  const outfield = fillPositions(slots(game.formation).slice(1), pool)
-  return { formation: [...game.formation], starting: [starters[0], ...outfield] }
+  const keep = hasKeeper(source.sport) && hasKeeper(game.sport) ? 1 : 0
+  const original = slots(source.formation, source.sport)
+  const pool = starters.flatMap((id, i) => id && i >= keep ?
+    [{ id, position: preferredPosition(game.sport, original[i].position) }] : [])
+  const picks = fillPositions(game.sport, slots(game.formation, game.sport).slice(keep), pool)
+  return { formation: [...game.formation], starting: [...starters.slice(0, keep), ...picks] }
 }
 
 export const duration = (game: Game) => game.rules.periods * game.rules.minutes * 60
@@ -196,6 +172,13 @@ export function matchState(game: Game, at: number) {
   const lineup = [...game.starting]
   const seconds = new Map(game.available.map(id => [id, 0]))
   const played = new Set(game.starting.filter(id => id !== null))
+  if (game.manualResult) {
+    for (const [id, row] of Object.entries(game.manualStats?.players ?? {})) {
+      played.add(id)
+      if (row.minutes !== undefined) seconds.set(id, row.minutes * 60)
+    }
+    return { lineup, seconds, played }
+  }
   let last = 0
   for (const event of game.events) {
     if (event.type !== 'change') continue
@@ -232,27 +215,16 @@ export function undo(game: Game) {
   if (event?.type === 'change' && event.planned) game.plan.push(event.planned)
 }
 
-export const statNames: Record<Kind, string> = {
-  goal: 'Goal', point: 'Point', two: 'Two-pointer', wide: 'Wide', save: 'Save', tackle: 'Tackle',
-}
-
-export function statTypes(rules: Rules): Kind[] {
-  if (!rules.scoring) return ['save', 'tackle']
-  return rules.twoPointers
-    ? ['goal', 'point', 'two', 'wide', 'save', 'tackle']
-    : ['goal', 'point', 'wide', 'save', 'tackle']
-}
-
 export const emptyScore = (): Score => ({ goal: 0, point: 0, two: 0 })
 
-export function addStat(score: Score, event: MatchEvent) {
-  if (event.type === 'stat' && (event.kind === 'goal' || event.kind === 'point' || event.kind === 'two'))
-    score[event.kind]++
+export function addStat(score: Score, kind: Kind, amount = 1) {
+  if (kind === 'goal' || kind === 'two') score[kind] += amount
+  else score.point += (statPoints[kind] ?? 0) * amount
 }
 
 export function recordedScores(game: Game) {
   const scores = { us: emptyScore(), them: emptyScore() }
-  for (const event of game.events) if (event.type === 'stat') addStat(scores[event.side], event)
+  for (const event of game.events) if (event.type === 'stat') addStat(scores[event.side], event.kind)
   return scores
 }
 
@@ -275,13 +247,15 @@ export function correctResult(game: Game, scores: Scores) {
 }
 
 export const points = (score: Score) => score.point + score.two * 2
-export const total = (score: Score, rules: Rules) => score.goal * rules.goalValue + points(score)
-export const scoreText = (score: Score) => `${score.goal}-${String(points(score)).padStart(2, '0')}`
+export const total = (score: Score, game: Game) => game.sport === 'Soccer' ? score.goal :
+  sportFamily(game.sport) === 'Gaelic' ? score.goal * game.rules.goalValue + points(score) : points(score)
+export const scoreText = (score: Score, game: Game) => sportFamily(game.sport) === 'Gaelic' ?
+  `${score.goal}-${String(points(score)).padStart(2, '0')}` : String(total(score, game))
 
 export function result(game: Game) {
   if (!game.rules.scoring || game.status !== 'finished') return null
   const { us, them } = scoreboard(game)
-  const diff = total(us, game.rules) - total(them, game.rules)
+  const diff = total(us, game) - total(them, game)
   return diff > 0 ? 'Win' : diff === 0 ? 'Draw' : 'Loss'
 }
 

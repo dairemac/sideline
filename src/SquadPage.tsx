@@ -9,6 +9,7 @@ import {
 import type { Coach, Edit, Game, Player, PlayerInfo, Squad, Team } from './model.ts'
 import { addMatchPlayer, registerPlayers, setAvailable } from './match.ts'
 import type { PlayerScope } from './match.ts'
+import { hasKeeper, positionsFor, preferredPosition } from './sports.ts'
 import { balance } from './stats.ts'
 import { Actions, Confirm, Crest, Empty, ExpandButton, FullScreen, Jersey, Modal } from './ui.tsx'
 
@@ -43,6 +44,8 @@ export function PlayerForm({ squad, edit, current, close, bulk, game }: Editor<P
   const [numberInput, setNumber] = useState<string>()
   const others = game ? matchPool(squad, game).filter(p => !game.available.includes(p.id)) : []
   const existing = others.find(p => p.id === existingId)
+  const roles = positionsFor(game?.sport ?? squad.sport)
+  if (current && !roles.includes(current.position)) roles.push(current.position)
   const used = usedNumbers(squad, scope === 'game' ? game : undefined, current?.id)
   const suggested = nextNumber(used)
   const full = squad.fixedNumbers && !bulk && !existing && !current && suggested === null
@@ -105,7 +108,7 @@ export function PlayerForm({ squad, edit, current, close, bulk, game }: Editor<P
             {squad.fixedNumbers && <label>Jersey number<input name="number" type="number" required min={1} max={99}
               value={numberInput ?? current?.number ?? suggested ?? ''} onChange={e => { setNumber(e.target.value); setError('') }} /></label>}
             <label>Preferred position<select name="position" defaultValue={current?.position}>
-              {positions.map(pos => <option key={pos}>{pos}</option>)}
+              {roles.map(pos => <option key={pos}>{pos}</option>)}
             </select></label>
           </div>
         </>}
@@ -161,7 +164,7 @@ function Players({ squad, edit, showPlayer }: PlayerProps) {
       {players.map(p => <div className="action-row" key={p.id}>
         <button className="list-row" onClick={() => showForm(p)}>
           <Jersey design={squad} number={squad.fixedNumbers ? p.number : null} />
-          <strong>{playerName(squad, p)}</strong><span>{p.position}</span><span>{split && teamName(squad, p.teamId)}</span>
+          <strong>{playerName(squad, p)}</strong><span>{preferredPosition(squad.sport, p.position)}</span><span>{split && teamName(squad, p.teamId)}</span>
           {p.archived ? <ArchiveRestore /> : <Pencil />}
         </button>
         <button className="icon" title="Player stats" aria-label={`Stats for ${playerName(squad, p)}`} onClick={() => showPlayer(p.id)}>
@@ -295,7 +298,7 @@ function Teams({ squad, edit }: Props) {
   </div>
   return <>
     <div className="split toolbar">
-      <p>{preview ? 'Preview based on squad size, goalkeepers and past ratings. Existing games won’t change.' :
+      <p>{preview ? `Preview based on squad size${hasKeeper(squad.sport) ? ', goalkeepers' : ''} and past ratings. Existing games won’t change.` :
         'Your squad is the full player list. Only split it into teams if you field more than one side, such as Blue and Gold.'}</p>
       <div className="row wrap">
         <ExpandButton open={() => expand(true)} />
@@ -307,7 +310,7 @@ function Teams({ squad, edit }: Props) {
           }}><Check />Apply teams</button>
         </> : <>
           {squad.teams.length > 1 && !!squad.players.length &&
-            <button className="btn" onClick={() => setPreview(balance(squad.players, squad.teams, squad.games))}>
+            <button className="btn" onClick={() => setPreview(balance(squad.players, squad.teams, squad.games, hasKeeper(squad.sport)))}>
               <Scale />Balance teams
             </button>}
           <button className="btn primary" onClick={() => showForm('new')}><Plus />New team</button>
@@ -330,7 +333,7 @@ export function SquadPage({ squad, edit, settings, showPlayer }: PlayerProps & {
   ] as const
   return <>
     <div className="split page-heading">
-      <div className="row"><Crest kit={squad.kit} /><div><h1>{squad.name}</h1><p>{squad.sport}</p></div></div>
+      <div className="row"><Crest kit={squad.kit} /><div><h1>Squad</h1><p>{squad.name} · {squad.sport}</p></div></div>
       <button className="btn" onClick={settings}><Settings2 />Squad settings</button>
     </div>
     <div className="tabs">{tabs.map(([name, count]) => <button key={name}

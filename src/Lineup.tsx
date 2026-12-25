@@ -4,28 +4,45 @@ import {
   ArrowLeftRight, ArrowRight, Check, ChevronDown, Clock3, Copy, Eraser, GripVertical, Hand,
   Plus, Shuffle, UserRoundPlus, WandSparkles, X,
 } from 'lucide-react'
-import { autoPick, changePlayer, copyLineup, layouts, lineupSources, matchState, setAvailable, slots, timeText } from './match.ts'
+import { autoPick, changePlayer, copyLineup, lineupSources, matchState, setAvailable, timeText } from './match.ts'
 import { eligible, matchPlayer, matchPool, rosterLabel, teamName } from './model.ts'
-import type { Game } from './model.ts'
+import type { Game, Sport } from './model.ts'
 import { forecast } from './rotations.ts'
+import { hasKeeper, layouts, playingArea, preferredPosition, slots, sportFamily } from './sports.ts'
+import { timeKnown } from './stats.ts'
 import { Actions, Confirm, dateLabel, ExpandButton, FullScreen, Jersey, Modal } from './ui.tsx'
 import type { MatchProps } from './ui.tsx'
 
-export function FieldLines() {
+export function FieldLines({ sport }: { sport: Sport }) {
   return <svg className="field-lines" aria-hidden="true" viewBox="0 0 800 600" preserveAspectRatio="none">
     <g stroke="currentColor" strokeWidth="1.5" fill="none">
       <rect x="27" y="22" width="746" height="556" />
       {[0, 1].map(half => <g key={half} transform={half ? 'translate(0 600) scale(1 -1)' : ''}>
-        <path d="M27 76H773M27 104H773M27 202H773" opacity=".72" />
-        <path d="M27 280H773" strokeDasharray="9 9" opacity=".7" />
-        <path d="M310 22V76H490V22M356 22V41H444V22" />
-        <path d="M319 104Q400 182 481 104" />
-        <path d="M369 22V10H431V22" strokeWidth="3" />
-        <circle fill="currentColor" cx="400" cy="66" r="2.5"/>
+        {sport === 'Rugby' ? <>
+          <path d="M27 57H773M27 165H773M372 41V73M428 41V73" />
+          <path d="M27 251H773M27 81H773M80 57V300M720 57V300M185 57V300M615 57V300" strokeDasharray="12 9" />
+        </> : sport === 'Basketball' ? <>
+          <path d="M278 22V137H522V22M62 22V75Q400 362 738 75V22" />
+          <ellipse cx="400" cy="137" rx="89" ry="36" />
+          <path d="M356 48H444" strokeWidth="4" />
+          <ellipse cx="400" cy="57" rx="12" ry="8" strokeWidth="4" />
+        </> : sport === 'Soccer' ? <>
+          <path d="M182 22V112H618V22M295 22V54H505V22M352 22V12H448V22M335 112Q400 152 465 112" />
+          <circle fill="currentColor" cx="400" cy="82" r="3"/>
+        </> : <>
+          <path d="M27 76H773M27 104H773M27 202H773" opacity=".72" />
+          <path d="M27 280H773" strokeDasharray="9 9" opacity=".7" />
+          <path d="M310 22V76H490V22M356 22V41H444V22" />
+          <path d="M319 104Q400 182 481 104" />
+          <path d="M369 22V10H431V22" strokeWidth="3" />
+          <circle fill="currentColor" cx="400" cy="66" r="2.5"/>
+        </>}
       </g>)}
       <path d="M27 300H773" />
-      <ellipse cx="400" cy="300" rx="57" ry="43" />
-      <circle cx="400" cy="300" r="3" fill="currentColor" />
+      {sport !== 'Rugby' && <>
+        <ellipse cx="400" cy="300" rx="57" ry="43" />
+        <circle cx="400" cy="300" r="3" fill="currentColor" />
+      </>}
     </g>
   </svg>
 }
@@ -57,7 +74,7 @@ export function Availability({ squad, game, edit, at, close }: AvailabilityProps
         <input type="checkbox" checked={ids.includes(p.id)} disabled={locked.has(p.id)}
           onChange={e => set(e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))} />
         {rosterLabel(squad, p)}
-        <small>{!('teamId' in p) ? 'This game only' : squad.teams.length > 1 ? teamName(squad, p.teamId) : p.position}</small>
+        <small>{!('teamId' in p) ? 'This game only' : squad.teams.length > 1 ? teamName(squad, p.teamId) : preferredPosition(game.sport, p.position)}</small>
       </label>)}</div>
       {!!removed && <p className="notice warning">This removes {removed} planned changes involving unavailable players.</p>}
       <Actions close={close} label="Save availability" />
@@ -69,7 +86,7 @@ function CopyLineup({ game, squad, sources, edit, close }: MatchProps & { source
   const [sourceId, choose] = useState(sources[0].id)
   const source = sources.find(g => g.id === sourceId)!
   const picks = copyLineup(game, source)
-  const places = slots(picks.formation)
+  const places = slots(picks.formation, game.sport)
   const roles = [...new Set(places.map(p => p.position))]
   const count = picks.starting.filter(Boolean).length
   const name = (id: string) => {
@@ -94,7 +111,8 @@ function CopyLineup({ game, squad, sources, edit, close }: MatchProps & { source
       </select></label>
       <div className="copy-preview" aria-live="polite">
         <p>{source.sport} · {source.rules.size}-a-side vs {source.opponent}</p>
-        {game.rules.size !== source.rules.size && <p>Fitted to this game’s {game.rules.size}-a-side formation.</p>}
+        {(game.rules.size !== source.rules.size || sportFamily(game.sport) !== sportFamily(source.sport)) &&
+          <p>Fitted to this game’s {game.rules.size}-a-side formation.</p>}
         <strong>{count}/{game.rules.size} starters · {picks.formation.join('-')}</strong>
         {roles.map(role => <div key={role}>
           <small>{role}</small>
@@ -216,38 +234,40 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayer: () => 
   const auto = () => { edit(g => { g.starting = autoPick(g, squad) }); select('') }
   const flag = (key: string) => `${active === key ? ' picked' : ''}${drag?.target === key ? ' drop' : ''}`
 
-  const field = <div className={`pitch rows-${game.formation.length + 1}`} ref={pitch}>
-    <FieldLines />
-    {slots(game.formation).map(({ x, y, position }, index) => {
+  const keeper = hasKeeper(game.sport)
+  const formations = layouts(game.rules.size, game.sport)
+  const field = <div className={`pitch rows-${game.formation.length + Number(keeper)}`} data-sport={game.sport} ref={pitch}>
+    <FieldLines sport={game.sport} />
+    {slots(game.formation, game.sport).map(({ x, y, position, columns }, index) => {
       const key = String(index)
       const id = lineup[index]
       const player = id ? matchPlayer(squad, game, id) : null
       const label = player ? `#${player.number} ${player.name}, ${position}` : `Empty ${position} ${index + 1}`
       const spot: CSSProperties & { '--x': string; '--y': string } = { '--x': `${x}%`, '--y': `${y}%` }
-      return <button key={key} className={`slot${flag(key)}`} style={spot}
+      return <button key={key} className={`slot${flag(key)}`} style={spot} data-columns={columns}
         disabled={finished} aria-label={label} title={label} aria-pressed={active === key}
         {...(!finished && handlers(key))}>
-        {player ? <><Jersey design={squad} keeper={index === 0} number={player.number} />
+        {player ? <><Jersey design={squad} keeper={position === 'Goalkeeper'} number={player.number} />
           <span>{player.name}</span></> :
           <><b><Plus /></b><span>{position}</span></>}
       </button>
     })}
   </div>
   const ghost = drag && selectedPlayer && <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
-    <Jersey design={squad} keeper={active === '0'} number={selectedPlayer.number} />
+    <Jersey design={squad} keeper={keeper && active === '0'} number={selectedPlayer.number} />
   </div>
 
   return <div className="match-layout lineup">
     <section className="card field-card">
       <div className="card-title">
-        <h2>{live ? 'On the pitch' : finished ? 'Final line-up' : 'Starting team'}
+        <h2>{live ? `On the ${playingArea(game.sport)}` : finished && !game.manualResult ? 'Final line-up' : 'Starting team'}
           <span className="count">{starters.length}/{game.rules.size}</span>
         </h2>
         {!live && !finished && <div className="row pitch-tools">
           <div className="formation">
-            <select aria-label="Formation" value={game.formation.join('-')}
-              onChange={e => edit(g => { g.formation = layouts(game.rules.size)[e.target.selectedIndex] })}>
-              {layouts(game.rules.size).map(layout => <option key={layout.join()}>{layout.join('-')}</option>)}
+            <select aria-label="Formation" value={game.formation.join('-')} disabled={formations.length === 1}
+              onChange={e => edit(g => { g.formation = formations[e.target.selectedIndex] })}>
+              {formations.map(layout => <option key={layout.join()}>{layout.join('-')}</option>)}
             </select><ChevronDown />
           </div>
           <button className="btn small" disabled={!game.available.length}
@@ -258,7 +278,7 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayer: () => 
           <button className="icon" title="Clear line-up" aria-label="Clear line-up"
             disabled={!starters.length} onClick={() => show('clear')}><Eraser /></button>
         </div>}
-        {(live || finished) && <strong className="clock">{timeText(at)}</strong>}
+        {(live || finished) && !game.manualResult && <strong className="clock">{timeText(at)}</strong>}
         <ExpandButton open={() => expand(selected && !isSlot(selected) ? 'bench' : 'pitch')} />
       </div>
       {display ? <FullScreen title={`${teamName(squad, game.teamId)} vs ${game.opponent}`} close={() => expand(null)}
@@ -310,9 +330,9 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayer: () => 
             return <button key={p.id} className={`sub-row${flag(key)}`} disabled={finished}
               {...(selectable ? handlers(key) : { onClick: () => show('manage') })}>
               {selectable && <GripVertical className="grip" />}
-              <Jersey design={squad} keeper={slot === 0} number={p.number} />
-              <span><strong>{p.name}</strong><small>{p.position}{!('teamId' in p) && ' · Guest'}</small></span>
-              {live || finished ? <b className="clock">{timeText(seconds.get(p.id) ?? 0)}</b> :
+              <Jersey design={squad} keeper={keeper && slot === 0} number={p.number} />
+              <span><strong>{p.name}</strong><small>{preferredPosition(game.sport, p.position)}{!('teamId' in p) && ' · Guest'}</small></span>
+              {live || finished ? <b className="clock">{timeKnown(game, p.id) ? timeText(seconds.get(p.id) ?? 0) : '–'}</b> :
                 tab === 'Out' ? <UserRoundPlus /> : active === key ? <Check /> : <ArrowLeftRight />}
             </button>
           })}
@@ -330,7 +350,7 @@ export function Lineup(props: MatchProps & { plan: () => void; addPlayer: () => 
             <strong>{selectedPlayer?.name ?? 'Empty position'} selected</strong>
             {selectedPlayer && isSlot(selected) && <button className="link" onClick={() => swap(selected, 'bench')}>To bench</button>}
             <button className="icon" onClick={() => select('')} aria-label="Clear selection"><X /></button>
-          </div> : <p className="hint"><Hand />Drag players onto the pitch or tap two players to swap.</p>}
+          </div> : <p className="hint"><Hand />Drag players onto the {playingArea(game.sport)} or tap two players to swap.</p>}
         </div>}
       </section>
       {!finished && <button className={`card rotation-link${due || invalid.size ? ' attention' : ''}`} onClick={plan}>
